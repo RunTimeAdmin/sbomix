@@ -21,6 +21,9 @@ const keysRepo = require('../repositories/keysRepo');
 
 const router = express.Router();
 
+// Links in emails must point at this deployment, not the hosted service.
+const APP_URL = process.env.APP_URL || 'https://api.sbomix.com';
+
 router.get('/verify', async (req, res) => {
     const { token } = req.query;
 
@@ -133,7 +136,7 @@ router.post('/api/v1/register', registerLimiter, async (req, res) => {
         const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
         await orgsRepo.upsertEmailVerification(db, cleanEmail, cleanOrgName, token, expiresAt);
 
-        const verifyUrl = `https://api.sbomix.com/verify?token=${token}`;
+        const verifyUrl = `${APP_URL}/verify?token=${token}`;
         await sendEmail({
             to: cleanEmail,
             subject: 'Verify your SBOMix email',
@@ -183,7 +186,7 @@ router.post('/api/v1/resend-key', resendKeyLimiter, async (req, res) => {
 <div style="background:#161b22;border:1px solid #30363d;border-radius:8px;padding:16px 20px;font-family:monospace;font-size:13px;word-break:break-all;color:#3fb950;margin-bottom:6px">${apiKey}</div>
 <p style="color:#8b949e;font-size:12px;margin-bottom:28px">⚠ Save this key — it won't be shown again.</p>
 <p style="color:#8b949e;font-size:13px">If you didn't request this, you can ignore it — your existing keys remain active.</p>
-<p style="margin-top:16px"><a href="https://api.sbomix.com/dashboard" style="color:#58a6ff">Open dashboard →</a></p>
+<p style="margin-top:16px"><a href="${APP_URL}/dashboard" style="color:#58a6ff">Open dashboard →</a></p>
 </body></html>`,
             });
         }
