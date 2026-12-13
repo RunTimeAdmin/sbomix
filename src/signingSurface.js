@@ -160,6 +160,7 @@ function walkForEnvFiles(root, maxDepth = 3) {
         let entries;
         try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
         for (const e of entries) {
+            if (e.isSymbolicLink()) continue;   // a linked .env can point outside the repo
             const full = path.join(dir, e.name);
             if (e.isDirectory()) {
                 if (!SKIP_DIRS.has(e.name)) walk(full, depth + 1);

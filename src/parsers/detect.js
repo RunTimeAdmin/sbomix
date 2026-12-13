@@ -62,6 +62,8 @@ function walk(dir, found, depth, maxDepth, recursive) {
     }
 
     for (const entry of entries) {
+        // Never follow symlinks: a linked lock file or directory can point outside the repo.
+        if (entry.isSymbolicLink()) continue;
         if (entry.isDirectory()) {
             if (recursive && !SKIP_DIRS.has(entry.name)) {
                 walk(path.join(dir, entry.name), found, depth + 1, maxDepth, recursive);
@@ -141,6 +143,7 @@ function walkForDocker(dir, found, depth, maxDepth) {
         return;
     }
     for (const entry of entries) {
+        if (entry.isSymbolicLink()) continue;
         if (entry.isDirectory()) {
             if (!SKIP_DIRS.has(entry.name)) {
                 walkForDocker(path.join(dir, entry.name), found, depth + 1, maxDepth);

@@ -335,7 +335,10 @@ function makePromptComponent(prompt) {
         scope: 'required', licenses: [],
         hashes: prompt.sha256 ? [{ alg: 'SHA-256', content: prompt.sha256 }] : [],
         dependsOn: [], vulnerabilities: [],
-        aiMetadata: { role: 'prompt', localPath: prompt.path, sizeBytes: prompt.sizeBytes, snippet: prompt.snippet },
+        aiMetadata: {
+            role: 'prompt', localPath: prompt.path, sizeBytes: prompt.sizeBytes,
+            ...(prompt.snippet !== undefined && { snippet: prompt.snippet }),
+        },
     };
 }
 
@@ -604,7 +607,7 @@ function detectAILocal(dir, pythonComponents = [], opts = {}) {
     }
 
     // ── 4g. Agentic & operational context (Pillar 4) ─────────────────────────
-    const agentic = detectAgenticContext(dir);
+    const agentic = detectAgenticContext(dir, { promptSnippets: opts.promptSnippets === true });
     for (const server of agentic.mcpServers) {
         components.push(makeMCPComponent(server));
         const a = server.authority;

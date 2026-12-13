@@ -24,7 +24,9 @@ function parseGoModules(dir) {
     if (!fs.existsSync(modPath)) return [];
 
     const directDeps = parseGoMod(modPath);
-    const hashes = fs.existsSync(sumPath) ? parseGoSum(sumPath) : new Map();
+    // go.mod was found by a walk that skips symlinks; go.sum is opened by name, so check it too.
+    const sumIsFile = (() => { try { return fs.lstatSync(sumPath).isFile(); } catch { return false; } })();
+    const hashes = sumIsFile ? parseGoSum(sumPath) : new Map();
 
     // go.sum has entries for both the module itself and its go.mod file.
     // We want unique module@version pairs (ignore the "/go.mod" suffix entries).
