@@ -533,6 +533,7 @@ Scan options:
   --format <fmt>        both | cyclonedx | spdx  (default: both)
   --profile <name>      crypto-agent — adds an Agent Trust Report (MCP + signing surface)
   --license-check       Flag forbidden/restricted licenses; exit 1 if any found
+  --prompt-snippets     Copy the first 400 chars of each prompt file into the AI-BOM (off by default)
   --explain             AI remediation advice via Claude by default (requires EXPLAIN_API_KEY)
   --no-vulns            Skip OSV vulnerability enrichment
   --no-licenses         Skip deps.dev license enrichment
