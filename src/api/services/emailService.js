@@ -2,6 +2,9 @@
 
 const db = require('../db');
 
+// Links in emails must point at this deployment, not the hosted service.
+const APP_URL = process.env.APP_URL || 'https://api.sbomix.com';
+
 // Escape values interpolated into HTML email bodies. Component names/versions
 // come from parsed lock files and vuln titles come from OSV (third-party data),
 // so they must not be trusted as literal HTML.
@@ -82,8 +85,8 @@ async function sendVulnAlertIfNew(orgId, appId, appName) {
 </tr></thead>
 <tbody>${tableRows}</tbody>
 </table>
-<p style="margin-top:20px"><a href="https://api.sbomix.com/dashboard" style="background:#da3633;color:#fff;padding:10px 20px;border-radius:6px;text-decoration:none;font-weight:600;font-size:14px">View in Dashboard</a></p>
-<p style="margin-top:24px;color:#8b949e;font-size:12px">You receive these alerts because your org has an email on file. <a href="https://api.sbomix.com/dashboard" style="color:#58a6ff">Manage →</a></p>
+<p style="margin-top:20px"><a href="${APP_URL}/dashboard" style="background:#da3633;color:#fff;padding:10px 20px;border-radius:6px;text-decoration:none;font-weight:600;font-size:14px">View in Dashboard</a></p>
+<p style="margin-top:24px;color:#8b949e;font-size:12px">You receive these alerts because your org has an email on file. <a href="${APP_URL}/dashboard" style="color:#58a6ff">Manage →</a></p>
 </body></html>`,
         });
     } catch (err) {
@@ -131,7 +134,7 @@ async function sendScanCompleteEmail(orgId, appName, stats, commitSha) {
                 + aiRow
                 + '</table>'
                 + '<p style="margin-bottom:24px;color:#8b949e;font-size:13px">Vulnerability enrichment is running in the background — check your dashboard in a minute for the full CVE picture.</p>'
-                + '<a href="https://api.sbomix.com/dashboard" style="background:#238636;color:#fff;padding:10px 20px;border-radius:6px;text-decoration:none;font-weight:600;font-size:14px">View in Dashboard →</a>'
+                + '<a href="' + APP_URL + '/dashboard" style="background:#238636;color:#fff;padding:10px 20px;border-radius:6px;text-decoration:none;font-weight:600;font-size:14px">View in Dashboard →</a>'
                 + '<p style="margin-top:32px;color:#8b949e;font-size:11px">SBOMix · <a href="https://sbomix.com" style="color:#58a6ff">sbomix.com</a></p>'
                 + '</body></html>',
         });
@@ -140,4 +143,4 @@ async function sendScanCompleteEmail(orgId, appName, stats, commitSha) {
     }
 }
 
-module.exports = { sendEmail, sendVulnAlertIfNew, sendScanCompleteEmail };
+module.exports = { sendEmail, sendVulnAlertIfNew, sendScanCompleteEmail, esc };

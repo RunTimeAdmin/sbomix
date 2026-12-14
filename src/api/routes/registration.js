@@ -64,6 +64,8 @@ router.get('/verify', async (req, res) => {
         let orgId;
         await db.tx(async (client) => {
             const newOrg = await orgsRepo.createOrg(client, org_name, email, keyHash);
+            // Listed in api_keys too, so the owner can see and revoke it.
+            await keysRepo.createKey(client, newOrg.id, 'initial', keyHash, ['org:admin']);
             await orgsRepo.deleteEmailVerification(client, token);
             orgId = newOrg.id;
         });

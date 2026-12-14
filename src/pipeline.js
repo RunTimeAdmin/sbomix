@@ -263,20 +263,32 @@ function countVulns(components) {
     return { vulnCount, criticalCount };
 }
 
+// A scanned repo can hold any number of Dockerfiles, and each distinct base
+// image costs up to five Docker Hub / OSV requests. Cap the lookups and run a
+// few at a time, so one repo cannot flood the registry from the hosted worker.
+const MAX_BASE_IMAGE_LOOKUPS = 20;
+const BASE_IMAGE_CONCURRENCY = 4;
+
 async function fetchAllBaseVulns(audits, vulnMap) {
     // Deduplicate across Dockerfiles so a shared base image is only queried once
     const unique = [...new Map(
         audits.flatMap((a) => a.baseImages).map((i) => [i.raw, i])
     ).values()];
+    if (unique.length > MAX_BASE_IMAGE_LOOKUPS) {
+        console.warn(`[sbomix] ${unique.length} distinct base images; CVE lookup limited to the first ${MAX_BASE_IMAGE_LOOKUPS}`);
+    }
+    const todo = unique.slice(0, MAX_BASE_IMAGE_LOOKUPS);
 
-    await Promise.all(unique.map(async (img) => {
-        try {
-            const vulns = await fetchBaseImageVulns(img);
-            if (vulns && vulns.length > 0) vulnMap.set(img.raw, vulns);
-        } catch {
-            // best-effort — never fail the pipeline
-        }
-    }));
+    for (let i = 0; i < todo.length; i += BASE_IMAGE_CONCURRENCY) {
+        await Promise.all(todo.slice(i, i + BASE_IMAGE_CONCURRENCY).map(async (img) => {
+            try {
+                const vulns = await fetchBaseImageVulns(img);
+                if (vulns && vulns.length > 0) vulnMap.set(img.raw, vulns);
+            } catch {
+                // best-effort: never fail the pipeline
+            }
+        }));
+    }
 }
 
 function makeContainerComponent(img) {

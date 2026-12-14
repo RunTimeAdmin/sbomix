@@ -90,13 +90,14 @@ router.get('/api/v1/apps/:name/sbom/download', requireScope('sbom:read'), async 
 
         if (format === 'spdx') {
             if (!row.spdx) return res.status(404).json({ error: 'No SPDX document stored for this app' });
+            // attachment() quotes the app name safely and adds filename* for non-Latin1 names
+            res.attachment(`${req.params.name}-sbom.spdx.json`);
             res.setHeader('Content-Type', 'application/json');
-            res.setHeader('Content-Disposition', `attachment; filename="${req.params.name}-sbom.spdx.json"`);
             return res.json(row.spdx);
         }
 
+        res.attachment(`${req.params.name}-sbom.cdx.json`);
         res.setHeader('Content-Type', 'application/vnd.cyclonedx+json');
-        res.setHeader('Content-Disposition', `attachment; filename="${req.params.name}-sbom.cdx.json"`);
         res.json(row.cyclonedx);
     } catch (err) {
         console.error('[sbom/download]', err.message);
@@ -123,12 +124,12 @@ router.get('/api/v1/apps/:name/agent-trust-report', requireScope('sbom:read'), a
         });
 
         if (format === 'html') {
+            res.attachment(`${req.params.name}-agent-trust-report.html`);
             res.setHeader('Content-Type', 'text/html; charset=utf-8');
-            res.setHeader('Content-Disposition', `attachment; filename="${req.params.name}-agent-trust-report.html"`);
             return res.send(renderAgentTrustReportHTML(report));
         }
+        res.attachment(`${req.params.name}-agent-trust-report.json`);
         res.setHeader('Content-Type', 'application/json');
-        res.setHeader('Content-Disposition', `attachment; filename="${req.params.name}-agent-trust-report.json"`);
         res.json(report);
     } catch (err) {
         console.error('[agent-trust-report]', err.message);

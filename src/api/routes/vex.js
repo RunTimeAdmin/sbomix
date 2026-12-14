@@ -16,7 +16,9 @@ const VEX_JUSTIFICATIONS = new Set([
     'inline_mitigations_already_exist',
 ]);
 
-router.post('/api/v1/vex', requireScope('sbom:ingest'), async (req, res) => {
+// Writes need org:admin: a not_affected statement hides a finding from reports
+// and alerts, so a leaked CI ingest key must not be able to make one.
+router.post('/api/v1/vex', requireScope('org:admin'), async (req, res) => {
     const { component_id, osv_id, status, justification, impact_statement } = req.body;
 
     if (!component_id || typeof component_id !== 'string') {
@@ -65,7 +67,7 @@ router.get('/api/v1/vex', requireScope('sbom:read'), async (req, res) => {
     }
 });
 
-router.delete('/api/v1/vex/:id', requireScope('sbom:ingest'), async (req, res) => {
+router.delete('/api/v1/vex/:id', requireScope('org:admin'), async (req, res) => {
     try {
         const deleted = await vexRepo.deleteStatement(db, req.org.id, req.params.id);
         if (!deleted) return res.status(404).json({ error: 'VEX statement not found' });

@@ -338,3 +338,99 @@ test('agent-trust-report: repo layer round-trips a real ingested SBOM into a wor
     assert.match(html, /filesystem/);
     assert.match(html, /Env file scan not performed/, 'HTML must not imply a clean env scan that never ran');
 });
+
+// ── API key auth: legacy org keys ─────────────────────────────────────────────
+
+async function authStatus(apiKey) {
+    const { requireScope } = require('../src/api/middleware/auth');
+    let status = 200;
+    const res = { status(s) { status = s; return this; }, json() { return this; } };
+    await requireScope('org:admin')({ headers: { authorization: `Bearer ${apiKey}` } }, res, () => {});
+    return status;
+}
+
+test('auth: legacy org key works until its api_keys row is revoked', async (t) => {
+    if (!dbAvailable) return t.skip('Postgres unavailable');
+    process.env.HMAC_SECRET = process.env.HMAC_SECRET || 'test-secret';
+    const { orgId, apiKey } = await createTestOrg();
+    assert.strictEqual(await authStatus(apiKey), 200, 'legacy-only key accepted');
+
+    // migrate_007 backfill, then revoke the key from the dashboard path
+    const fs = require('node:fs');
+    await db.query(fs.readFileSync(require('node:path').join(__dirname, '../deploy/migrate_007_legacy_keys.sql'), 'utf8'));
+    const { rows: [k] } = await db.query('SELECT id FROM api_keys WHERE org_id = $1', [orgId]);
+    assert.ok(k, 'backfill listed the legacy key');
+    assert.strictEqual(await authStatus(apiKey), 200, 'listed key accepted');
+
+    const keysRepo = require('../src/api/repositories/keysRepo');
+    assert.ok(await keysRepo.revokeKey(db, orgId, k.id));
+    assert.strictEqual(await authStatus(apiKey), 401, 'revoked key refused');
+});
+
+test('vex: a CI ingest key cannot write or delete VEX statements', async (t) => {
+    if (!dbAvailable) return t.skip('Postgres unavailable');
+    process.env.HMAC_SECRET = process.env.HMAC_SECRET || 'test-secret';
+    const { orgId } = await createTestOrg();
+    const { generateApiKey, hashApiKey } = require('../src/api/middleware/auth');
+    const keysRepo = require('../src/api/repositories/keysRepo');
+    const ingestKey = generateApiKey();
+    await keysRepo.createKey(db, orgId, 'ci', hashApiKey(ingestKey), ['sbom:ingest', 'sbom:read']);
+
+    const express = require('../src/api/node_modules/express');
+    const app = express();
+    app.use(express.json());
+    app.use(require('../src/api/routes/vex'));
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise((r) => server.once('listening', r));
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const headers = { authorization: `Bearer ${ingestKey}`, 'content-type': 'application/json' };
+    try {
+        const post = await fetch(`${base}/api/v1/vex`, { method: 'POST', headers, body: JSON.stringify({
+            component_id: '00000000-0000-0000-0000-000000000000', osv_id: 'GHSA-test', status: 'not_affected',
+            justification: 'component_not_present',
+        }) });
+        assert.strictEqual(post.status, 403);
+        const del = await fetch(`${base}/api/v1/vex/00000000-0000-0000-0000-000000000000`, { method: 'DELETE', headers });
+        assert.strictEqual(del.status, 403);
+        const list = await fetch(`${base}/api/v1/vex`, { headers });
+        assert.strictEqual(list.status, 200, 'reading stays allowed');
+    } finally {
+        server.close();
+    }
+});
+
+test('download: an app name cannot add parameters to Content-Disposition', async (t) => {
+    if (!dbAvailable) return t.skip('Postgres unavailable');
+    process.env.HMAC_SECRET = process.env.HMAC_SECRET || 'test-secret';
+    const { orgId, apiKey } = await createTestOrg();
+    const { executeIngestTx } = require('../src/api/services/ingestService');
+    const evil = 'x"; filename*=UTF-8\'\'r.html; a="';
+    const client = await db.pool.connect();
+    try {
+        await client.query('BEGIN');
+        await executeIngestTx(client, orgId, evil, {
+            version: '1.0.0', commit: null, branch: null, spdx: null, aibom: null,
+            cyclonedx: { bomFormat: 'CycloneDX', specVersion: '1.6', version: 1, components: [] },
+            stats: { totalComponents: 0, vulnerabilities: 0, critical: 0, qualityScore: 0, ecosystems: [] },
+        });
+        await client.query('COMMIT');
+    } finally {
+        client.release();
+    }
+
+    const express = require('../src/api/node_modules/express');
+    const app = express();
+    app.use(require('../src/api/routes/apps'));
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise((r) => server.once('listening', r));
+    try {
+        const r = await fetch(`http://127.0.0.1:${server.address().port}/api/v1/apps/${encodeURIComponent(evil)}/sbom/download`,
+            { headers: { authorization: `Bearer ${apiKey}` } });
+        assert.strictEqual(r.status, 200);
+        const cd = r.headers.get('content-disposition');
+        // The whole name, quotes escaped, stays inside the one quoted filename value.
+        assert.match(cd, /^attachment; filename="x\\"; filename\*=UTF-8''r\.html; a=\\"-sbom\.cdx\.json"$/);
+    } finally {
+        server.close();
+    }
+});
