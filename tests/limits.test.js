@@ -62,3 +62,18 @@ test('Docker base-image lookups are capped per scan', async () => {
     }
     assert.strictEqual(authCalls, 20);
 });
+
+test('pipeline thread out of memory fails the job, not the process', async () => {
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'sbomix-oom-'));
+    // 15 MB of tiny entries: under the size cap, far over an 8 MB heap once parsed.
+    const pkgs = { '': {} };
+    for (let i = 0; i < 150_000; i++) pkgs[`node_modules/p${i}`] = { version: '1.0.0' };
+    fs.writeFileSync(path.join(repo, 'package-lock.json'), JSON.stringify({ lockfileVersion: 3, packages: pkgs }));
+    try {
+        await assert.rejects(
+            runPipelineInThread(repo, { vulns: false, licenses: false, docker: false }, 60_000, 8),
+            /out of memory/);
+    } finally {
+        fs.rmSync(repo, { recursive: true, force: true });
+    }
+});
