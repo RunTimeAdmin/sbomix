@@ -1,6 +1,43 @@
 'use strict';
 
+const orgsRepo = require('../repositories/orgsRepo');
+const { PLAN_LIMITS, resolveEffectivePlan } = require('../plans');
+
+class PlanLimitError extends Error {}
+
+// Runs inside the ingest transaction, after the org row is locked, so parallel
+// ingests (CLI or hosted-scan worker) cannot all pass the same check.
+async function enforcePlanLimits(client, orgId, appName) {
+    const org    = await orgsRepo.lockForPlanLimits(client, orgId);
+    const plan   = resolveEffectivePlan(org?.plan, org?.trial_ends_at, org?.subscription_status);
+    const limits = PLAN_LIMITS[plan] || PLAN_LIMITS.free;
+
+    const { rows: [apps] } = await client.query(
+        `SELECT COUNT(*) AS cnt, COALESCE(BOOL_OR(name = $2), FALSE) AS has_app
+         FROM applications WHERE org_id = $1`,
+        [orgId, appName]
+    );
+    if (!apps.has_app && Number(apps.cnt) >= limits.apps) {
+        throw new PlanLimitError(
+            `Your ${plan} plan supports up to ${limits.apps} app${limits.apps === 1 ? '' : 's'}. Upgrade to add more.`
+        );
+    }
+
+    const { rows: [scans] } = await client.query(
+        `SELECT COUNT(*) AS cnt FROM sboms
+         WHERE org_id = $1 AND created_at >= date_trunc('month', NOW())`,
+        [orgId]
+    );
+    if (Number(scans.cnt) >= limits.scansPerMonth) {
+        throw new PlanLimitError(
+            `Monthly scan limit reached (${limits.scansPerMonth.toLocaleString()} for ${plan} plan). Upgrade or wait until next month.`
+        );
+    }
+}
+
 async function executeIngestTx(client, orgId, appName, { version, commit, branch, cyclonedx, spdx, stats, aibom }) {
+    await enforcePlanLimits(client, orgId, appName);
+
     const cdxComponents   = (cyclonedx.components || []).filter(c => c.purl);
     const cdxVulns        = cyclonedx.vulnerabilities || [];
     const cdxVulnCount    = cdxVulns.length;
@@ -146,4 +183,4 @@ async function executeIngestTx(client, orgId, appName, { version, commit, branch
     return { sbomId, purlToCompId, appId };
 }
 
-module.exports = { executeIngestTx };
+module.exports = { executeIngestTx, PlanLimitError };
