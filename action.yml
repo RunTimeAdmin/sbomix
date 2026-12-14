@@ -177,10 +177,33 @@ runs:
           "${AIBOM_ARGS[@]}" \
           "{app:\$app, version:\$ver, commit:\$commit, branch:\$branch,
             cyclonedx:\$cdx[0], spdx:\$spdx[0], stats:\$stats[0], ${AIBOM_FIELD}\"_source\":\"github-action\"}" \
-        | curl -sf -X POST "$SBOMIX_API_URL/api/v1/ingest" \
+        | curl -s -X POST "$SBOMIX_API_URL/api/v1/ingest" \
             -H "Authorization: Bearer $SBOMIX_API_KEY" \
             -H "Content-Type: application/json" \
-            -d @-
+            -D "$RUNNER_TEMP/sbomix-headers.txt" \
+            -o "$RUNNER_TEMP/sbomix-response.json" \
+            -w '%{http_code}' \
+            -d @- > "$RUNNER_TEMP/sbomix-status.txt"
+
+        STATUS=$(cat "$RUNNER_TEMP/sbomix-status.txt")
+        if [ "$STATUS" -lt 200 ] || [ "$STATUS" -ge 300 ]; then
+          # The API's own message, e.g. "API key expired on 2027-01-02", on one
+          # line so it cannot start another workflow command.
+          MSG=$(jq -r '.error // empty' "$RUNNER_TEMP/sbomix-response.json" 2>/dev/null | tr -d '\r\n' | head -c 300)
+          echo "::error title=SBOMix upload failed::HTTP $STATUS ${MSG}"
+          exit 1
+        fi
+        cat "$RUNNER_TEMP/sbomix-response.json"; echo
+
+        # Warn while there is still time to rotate: the API sends the key's
+        # expiry date, or "never", on every response.
+        EXPIRES=$(grep -i '^sbomix-key-expires:' "$RUNNER_TEMP/sbomix-headers.txt" | tail -1 | cut -d' ' -f2 | tr -d '\r')
+        if [[ "$EXPIRES" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]; then
+          DAYS=$(jq -rn --arg e "$EXPIRES" '((($e | fromdateiso8601) - now) / 86400) | floor')
+          if [ "$DAYS" -lt 14 ]; then
+            echo "::warning title=SBOMix API key expires soon::The SBOMix API key in this workflow expires on ${EXPIRES%%T*} (in $DAYS days). Create a new key in the SBOMix dashboard and update the secret."
+          fi
+        fi
 
     - name: Upload SBOM artifacts
       if: inputs.upload-artifact == 'true'

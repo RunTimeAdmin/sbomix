@@ -7,6 +7,11 @@ function hashApiKey(key) {
     return crypto.createHmac('sha256', process.env.HMAC_SECRET).update(key).digest('hex');
 }
 
+// Second precision, so clients can parse it without fractional seconds.
+function isoSeconds(date) {
+    return date.toISOString().replace(/\.\d{3}Z$/, 'Z');
+}
+
 function generateApiKey() {
     return crypto.randomBytes(32).toString('hex');
 }
@@ -39,7 +44,8 @@ function requireScope(scope) {
                 const keyHash = hashApiKey(key);
 
                 const { rows: keyRows } = await db.query(
-                    `SELECT k.org_id, k.scopes, o.name AS org_name
+                    `SELECT k.org_id, k.scopes, o.name AS org_name, k.expires_at,
+                            (k.expires_at IS NOT NULL AND k.expires_at <= NOW()) AS expired
                      FROM api_keys k
                      JOIN organizations o ON o.id = k.org_id
                      WHERE k.key_hash = $1 AND k.revoked_at IS NULL`,
@@ -47,7 +53,17 @@ function requireScope(scope) {
                 );
 
                 if (keyRows.length) {
-                    const { org_id, scopes, org_name } = keyRows[0];
+                    const { org_id, scopes, org_name, expires_at, expired } = keyRows[0];
+                    // An expired key stops here. Its hash is in api_keys, so the
+                    // legacy fallback below cannot accept it either.
+                    if (expired) {
+                        const at = isoSeconds(expires_at);
+                        return res.status(401).json({
+                            error: `API key expired on ${at.slice(0, 10)}. Create a new key in the dashboard.`,
+                            expired_at: at,
+                        });
+                    }
+                    res.setHeader('SBOMix-Key-Expires', expires_at ? isoSeconds(expires_at) : 'never');
                     if (!scopes.includes(scope) && !scopes.includes('org:admin')) {
                         return res.status(403).json({
                             error: `Scope '${scope}' required`,

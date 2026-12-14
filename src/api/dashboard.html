@@ -254,6 +254,15 @@
             <label style="display:flex;align-items:center;gap=6px;cursor:pointer;font-size:13px"><input type="checkbox" id="scope-admin"> org:admin</label>
           </div>
         </div>
+        <div>
+          <label for="new-key-expiry" style="display:block;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin-bottom:6px">Expires</label>
+          <select class="search-input" id="new-key-expiry">
+            <option value="30">In 30 days</option>
+            <option value="90">In 90 days</option>
+            <option value="365" selected>In 1 year</option>
+            <option value="never">Never</option>
+          </select>
+        </div>
         <div style="display:flex;gap:8px">
           <button class="btn-sm" id="create-key-btn" style="border-color:var(--accent);color:var(--accent)">Create</button>
           <button class="btn-sm" id="cancel-key-btn">Cancel</button>

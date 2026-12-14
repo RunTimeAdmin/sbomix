@@ -36,7 +36,8 @@ CREATE TABLE api_keys (
     scopes       TEXT[]      NOT NULL DEFAULT '{sbom:ingest,sbom:read}',
     created_at   TIMESTAMPTZ DEFAULT NOW(),
     last_used_at TIMESTAMPTZ,
-    revoked_at   TIMESTAMPTZ
+    revoked_at   TIMESTAMPTZ,
+    expires_at   TIMESTAMPTZ  -- NULL: never expires. New keys default to 365 days (keysRepo).
 );
 
 -- ── Applications ──────────────────────────────────────────────────────────────
