@@ -11,6 +11,7 @@ const path = require('node:path');
 
 const { parseLockFile, MAX_LOCKFILE_BYTES } = require('../src/parsers/index');
 const { runPipelineInThread } = require('../src/api/workers/pipelineThread');
+const { generateFromDirectory } = require('../src/pipeline');
 
 let dir;
 
@@ -38,4 +39,26 @@ test('pipeline thread returns the SBOM within its budget', async () => {
 test('pipeline thread is killed when the budget runs out', async () => {
     await assert.rejects(runPipelineInThread(dir, { vulns: false, licenses: false }, 1), /timed out/);
     await assert.rejects(runPipelineInThread(dir, { vulns: false, licenses: false }, 0), /timed out/);
+});
+
+test('Docker base-image lookups are capped per scan', async () => {
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'sbomix-docker-'));
+    fs.writeFileSync(path.join(repo, 'requirements.txt'), 'requests==2.31.0\n');
+    for (let i = 0; i < 30; i++) {
+        fs.mkdirSync(path.join(repo, `svc${i}`));
+        fs.writeFileSync(path.join(repo, `svc${i}`, 'Dockerfile'), `FROM example/img${i}:1\n`);
+    }
+    const realFetch = global.fetch;
+    let authCalls = 0;
+    global.fetch = async (url) => {
+        if (String(url).startsWith('https://auth.docker.io/')) authCalls++;
+        return { ok: false, status: 503, json: async () => ({}) };
+    };
+    try {
+        await generateFromDirectory(repo, { vulns: false, licenses: false });
+    } finally {
+        global.fetch = realFetch;
+        fs.rmSync(repo, { recursive: true, force: true });
+    }
+    assert.strictEqual(authCalls, 20);
 });
