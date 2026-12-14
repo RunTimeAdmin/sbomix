@@ -14,6 +14,7 @@ Changes to the sbomix CLI, the GitHub Action and the self-hosted API.
 - Self-hosted API: a magic sign-in link now opens a page that names the account and signs in only when you press **Sign in**. Before, opening the link signed you in at once, so someone could send you their own link and sign you in to their account, where CI keys you then created would report to them.
 - Self-hosted API: the app vulnerability and component lists, CVE search and the VEX list now return at most 1,000 rows. Pass `?limit=` (1 to 1,000) and `?offset=` to page; `next_offset` in the response says where the next page starts, or is `null` on the last one. AI explain reads at most the 1,000 most severe vulnerabilities.
 - Self-hosted API: length caps on hosted-scan `repo` (300) and `ref` (250), VEX `osv_id` (200) and `impact_statement` (2,000), and the CVE search id (200). A malformed VEX `component_id` is now a 400 instead of a 500.
+- Self-hosted API: email verification tokens are stored as an HMAC, like API keys and login tokens, so a copy of the database no longer holds working sign-up links. Run `deploy/migrate_009_hash_verification_tokens.sql` with the upgrade. It removes pending sign-ups (link sent, not yet clicked); those people get "Link expired" and register again.
 
 ## 2.0.0 (2026-12-14)
 

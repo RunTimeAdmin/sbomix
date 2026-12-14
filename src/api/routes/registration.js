@@ -37,12 +37,15 @@ router.get('/verify', async (req, res) => {
         `.warn{font-size:12px;color:#f0883e}a{color:#58a6ff}</style></head>` +
         `<body><div class="card">${body}</div></body></html>`;
 
-    if (!token || typeof token !== 'string') {
+    if (typeof token !== 'string' || !/^[0-9a-f]{64}$/.test(token)) {
         return res.status(400).send(page('Invalid link', '<h1>Invalid link</h1><p>This verification link is missing or malformed.</p>'));
     }
+    // Stored as an HMAC (same as API keys and login tokens), so a database
+    // leak does not hand out working links.
+    const tokenHash = hashApiKey(token);
 
     try {
-        const verification = await orgsRepo.findEmailVerification(db, token);
+        const verification = await orgsRepo.findEmailVerification(db, tokenHash);
         if (!verification) {
             return res.status(410).send(page('Link expired',
                 '<h1>Link expired</h1><p>This verification link has expired or already been used.</p>' +
@@ -53,7 +56,7 @@ router.get('/verify', async (req, res) => {
 
         const existing = await orgsRepo.findByEmail(db, email);
         if (existing) {
-            await orgsRepo.deleteEmailVerification(db, token);
+            await orgsRepo.deleteEmailVerification(db, tokenHash);
             return res.send(page('Already verified',
                 '<h1>Already verified</h1><p>This email was already verified. Check your inbox for your API key, or ' +
                 '<a href="/recover">request a new key</a>.</p><br><a href="/dashboard" class="btn">Go to dashboard</a>'));
@@ -66,7 +69,7 @@ router.get('/verify', async (req, res) => {
             const newOrg = await orgsRepo.createOrg(client, org_name, email, keyHash);
             // Listed in api_keys too, so the owner can see and revoke it.
             await keysRepo.createKey(client, newOrg.id, 'initial', keyHash, ['org:admin']);
-            await orgsRepo.deleteEmailVerification(client, token);
+            await orgsRepo.deleteEmailVerification(client, tokenHash);
             orgId = newOrg.id;
         });
         // createSession runs after the transaction commits: dashboard_sessions has a
@@ -136,7 +139,7 @@ router.post('/api/v1/register', registerLimiter, async (req, res) => {
 
         const token     = crypto.randomBytes(32).toString('hex');
         const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
-        await orgsRepo.upsertEmailVerification(db, cleanEmail, cleanOrgName, token, expiresAt);
+        await orgsRepo.upsertEmailVerification(db, cleanEmail, cleanOrgName, hashApiKey(token), expiresAt);
 
         const verifyUrl = `${APP_URL}/verify?token=${token}`;
         await sendEmail({

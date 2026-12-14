@@ -1,0 +1,13 @@
+-- email_verifications.token used to hold the emailed token itself. From this
+-- release it holds HMAC-SHA256(HMAC_SECRET, token). The old rows cannot be
+-- converted in SQL without putting the secret here, and the new code cannot
+-- match them anyway, so remove them.
+--
+-- Run it with the deploy; either order is safe. The new code hashes the token
+-- it is given before looking it up, so a plain-text row left behind cannot be
+-- used as a link, and it expires within 24 hours.
+--
+-- Effect: anyone with a pending registration (link sent, not yet clicked, at
+-- most 24 hours old) gets "Link expired" and registers again. No organization,
+-- API key or session is touched.
+DELETE FROM email_verifications;
