@@ -2,9 +2,11 @@
 
 const Stripe = require('stripe');
 
-const stripe = Stripe(process.env.STRIPE_SECRET_KEY || '', {
-    apiVersion: '2024-06-20',
-});
+// Built only when a key is set. stripe 22 throws without one, and the API must
+// still start without billing: the billing routes answer 503 and the webhook 500.
+const stripe = process.env.STRIPE_SECRET_KEY
+    ? Stripe(process.env.STRIPE_SECRET_KEY, { apiVersion: '2024-06-20' })
+    : null;
 
 // Price ID → plan name. Set each as an env var in docker-compose.
 // Example: STRIPE_PRICE_TEAM_MONTHLY=price_1Abc...

@@ -8,6 +8,7 @@ Changes to the sbomix CLI, the GitHub Action and the self-hosted API.
 
 - Self-hosted API: a subscription that Stripe has stopped billing (unpaid, canceled, paused or incomplete) now counts as the free plan. Before, it kept the paid plan's limits. A past-due subscription keeps its plan while Stripe retries the payment.
 - Self-hosted API: only an org's first checkout gets the 14-day Stripe trial. Cancelling and subscribing again no longer starts a new trial.
+- Self-hosted API: starts again without `STRIPE_SECRET_KEY`. Since stripe 22 it crashed at startup when the key was unset. Without a key the billing routes answer 503 and the Stripe webhook answers 500 "Billing not configured".
 
 ## 2.0.0 (2026-12-14)
 
