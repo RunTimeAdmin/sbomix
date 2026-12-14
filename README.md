@@ -666,7 +666,7 @@ API available at `http://localhost:3080`.
 | `GET` | `/api/v1/search?cve=CVE-...` | Which apps are exposed to this CVE? |
 | `GET` | `/api/v1/report` | Org-wide risk report |
 | `POST` | `/api/v1/apps/:name/explain` | AI vulnerability summary + remediation plan |
-| `POST` | `/api/v1/vex` | Add a VEX statement |
+| `POST` | `/api/v1/vex` | Add a VEX statement (`org:admin` key or dashboard) |
 | `GET` | `/api/v1/vex` | List VEX statements |
 | `POST` | `/api/v1/keys` | Issue a scoped API key |
 | `GET` | `/api/v1/apps/:name/agent-trust-report?format=json\|html` | Agent Trust Report for the app's latest SBOM — built server-side from stored data (no filesystem access, so `.env` scanning is skipped and marked as such, not silently reported clean) |

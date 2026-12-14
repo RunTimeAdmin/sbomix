@@ -366,3 +366,35 @@ test('auth: legacy org key works until its api_keys row is revoked', async (t) =
     assert.ok(await keysRepo.revokeKey(db, orgId, k.id));
     assert.strictEqual(await authStatus(apiKey), 401, 'revoked key refused');
 });
+
+test('vex: a CI ingest key cannot write or delete VEX statements', async (t) => {
+    if (!dbAvailable) return t.skip('Postgres unavailable');
+    process.env.HMAC_SECRET = process.env.HMAC_SECRET || 'test-secret';
+    const { orgId } = await createTestOrg();
+    const { generateApiKey, hashApiKey } = require('../src/api/middleware/auth');
+    const keysRepo = require('../src/api/repositories/keysRepo');
+    const ingestKey = generateApiKey();
+    await keysRepo.createKey(db, orgId, 'ci', hashApiKey(ingestKey), ['sbom:ingest', 'sbom:read']);
+
+    const express = require('../src/api/node_modules/express');
+    const app = express();
+    app.use(express.json());
+    app.use(require('../src/api/routes/vex'));
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise((r) => server.once('listening', r));
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const headers = { authorization: `Bearer ${ingestKey}`, 'content-type': 'application/json' };
+    try {
+        const post = await fetch(`${base}/api/v1/vex`, { method: 'POST', headers, body: JSON.stringify({
+            component_id: '00000000-0000-0000-0000-000000000000', osv_id: 'GHSA-test', status: 'not_affected',
+            justification: 'component_not_present',
+        }) });
+        assert.strictEqual(post.status, 403);
+        const del = await fetch(`${base}/api/v1/vex/00000000-0000-0000-0000-000000000000`, { method: 'DELETE', headers });
+        assert.strictEqual(del.status, 403);
+        const list = await fetch(`${base}/api/v1/vex`, { headers });
+        assert.strictEqual(list.status, 200, 'reading stays allowed');
+    } finally {
+        server.close();
+    }
+});
