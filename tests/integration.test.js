@@ -338,3 +338,31 @@ test('agent-trust-report: repo layer round-trips a real ingested SBOM into a wor
     assert.match(html, /filesystem/);
     assert.match(html, /Env file scan not performed/, 'HTML must not imply a clean env scan that never ran');
 });
+
+// ── API key auth: legacy org keys ─────────────────────────────────────────────
+
+async function authStatus(apiKey) {
+    const { requireScope } = require('../src/api/middleware/auth');
+    let status = 200;
+    const res = { status(s) { status = s; return this; }, json() { return this; } };
+    await requireScope('org:admin')({ headers: { authorization: `Bearer ${apiKey}` } }, res, () => {});
+    return status;
+}
+
+test('auth: legacy org key works until its api_keys row is revoked', async (t) => {
+    if (!dbAvailable) return t.skip('Postgres unavailable');
+    process.env.HMAC_SECRET = process.env.HMAC_SECRET || 'test-secret';
+    const { orgId, apiKey } = await createTestOrg();
+    assert.strictEqual(await authStatus(apiKey), 200, 'legacy-only key accepted');
+
+    // migrate_007 backfill, then revoke the key from the dashboard path
+    const fs = require('node:fs');
+    await db.query(fs.readFileSync(require('node:path').join(__dirname, '../deploy/migrate_007_legacy_keys.sql'), 'utf8'));
+    const { rows: [k] } = await db.query('SELECT id FROM api_keys WHERE org_id = $1', [orgId]);
+    assert.ok(k, 'backfill listed the legacy key');
+    assert.strictEqual(await authStatus(apiKey), 200, 'listed key accepted');
+
+    const keysRepo = require('../src/api/repositories/keysRepo');
+    assert.ok(await keysRepo.revokeKey(db, orgId, k.id));
+    assert.strictEqual(await authStatus(apiKey), 401, 'revoked key refused');
+});

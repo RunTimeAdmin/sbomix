@@ -60,9 +60,12 @@ function requireScope(scope) {
                     return next();
                 }
 
-                // Legacy org-level key fallback
+                // Legacy org-level key fallback. A hash that api_keys knows about is
+                // decided there: if the lookup above missed it, it was revoked.
                 const { rows: orgRows } = await db.query(
-                    'SELECT id, name FROM organizations WHERE api_key = $1',
+                    `SELECT o.id, o.name FROM organizations o
+                     WHERE o.api_key = $1
+                       AND NOT EXISTS (SELECT 1 FROM api_keys k WHERE k.key_hash = $1)`,
                     [keyHash]
                 );
                 if (orgRows.length) {
