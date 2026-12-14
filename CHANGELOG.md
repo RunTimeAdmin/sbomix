@@ -1,0 +1,55 @@
+# Changelog
+
+Changes to the sbomix CLI, the GitHub Action and the self-hosted API.
+
+## 2.0.0 (unreleased)
+
+### Breaking changes
+
+- **Node.js 22.12 or later.** The floor was Node 18. commander 15 ships only as an ES module and declares Node 22.12, and openai 7 declares Node 22; on Node 18 the CLI failed at startup. Node 18 and Node 20 have both reached end of life (Node 20 in April 2026). The Docker image and the GitHub Action now run on Node 22. CI tests Node 22.12, 22 and 24, and starts the CLI on each.
+- **Prompt snippets are opt-in.** The AI-BOM no longer copies the opening text of prompt files. Pass `--prompt-snippets` to include it. (#49)
+- **20 MB lock file cap.** A lock file over 20 MB is skipped with a warning instead of parsed. (#49)
+- **Self-hosted API: VEX writes need `org:admin`.** Creating or deleting a VEX statement needs an `org:admin` key or a dashboard session. `sbom:ingest` keys now get 403; reading VEX still needs only `sbom:read`. (#52)
+- **Self-hosted API: two database migrations.** Apply `deploy/migrate_007_legacy_keys.sql` and `deploy/migrate_008_github_id_cleanup.sql` (see Upgrading below). (#52)
+
+### Security
+
+From the outside security review (#49):
+
+- Scans never follow symlinks. A repo could link a lock file, Dockerfile, MCP config, prompt file, model file or `go.sum` to a file outside itself and have it read, which on the hosted worker meant the worker's own files.
+- Lock file parsing runs in a worker thread under the scan job deadline and is killed when time runs out.
+- `git clone` fails at once on a private or missing repo instead of waiting on a credential prompt.
+- Stripe checkout upgrades the plan only once payment has settled, including delayed payments that succeed later.
+- Email verification and recovery links use `APP_URL`, so self-hosted instances link to themselves.
+- Dependency fixes in the API: proxy-addr (critical), body-parser and ip-address (high), qs (moderate). In the CLI: fast-xml-parser and smol-toml (moderate).
+
+From the 2026-12-14 audit (#52):
+
+- Revoking an org's first API key now stops it working. Before, a fallback to the legacy key column ignored revocation, and keys from email sign-up could not be revoked at all.
+- GitHub sign-in refuses a failed profile lookup, which could sign a user into another org, and links accounts only on a verified email.
+- GitHub sign-in binds the OAuth state to a cookie, which closes a login CSRF.
+- Error responses no longer carry stack traces or parser messages.
+- CI ingest keys can no longer create VEX statements that hide findings.
+- Docker base-image CVE lookups are capped at 20 per scan.
+- The scan thread has a 1 GB heap cap, so one huge file fails its own job instead of crashing the worker.
+- Download filenames are quoted safely, and the org name is escaped in the trial email.
+- The GitHub Action passes inputs and branch names to its scripts through environment variables only.
+- Alert, scan and billing emails use `APP_URL`.
+
+### Changed
+
+- Dependencies: commander 15, openai 7, dotenv 18. The API moves to Express 5 and Stripe 22.
+- The OpenAI SDK loads only when `--explain` runs, which speeds up every other command.
+- The Docker image sets `NODE_ENV=production`. Session cookies stay `Secure`.
+- Lint moves to ESLint 10 with a flat config (development only).
+
+### Upgrading a self-hosted API
+
+1. Apply `deploy/migrate_007_legacy_keys.sql`. It lists every org's first key in `api_keys`, so it shows in the dashboard and can be revoked. The new code is safe before or after it runs.
+2. Apply `deploy/migrate_008_github_id_cleanup.sql`. It unlinks any org saved with the GitHub id `'undefined'`; those owners sign in again.
+3. Rebuild the image. It now uses `node:22-alpine`.
+4. Give any integration that writes VEX an `org:admin` key.
+
+## 1.0.4 (2026-07-06)
+
+Last release on the Node 18 floor.

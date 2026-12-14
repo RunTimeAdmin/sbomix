@@ -25,7 +25,7 @@ npx sbomix npm/cli
 
 Produces **CycloneDX 1.6**, **SPDX 2.3**, and **AI-BOM** in under 500ms. No Docker. No agents. No config files.
 
-**Install nothing** — `npx` always runs the latest. Prefer a persistent CLI? `npm install -g sbomix` (needs Node 18+).
+**Install nothing** — `npx` always runs the latest. Prefer a persistent CLI? `npm install -g sbomix` (needs Node 22.12+).
 
 <div align="center">
   <img src="https://raw.githubusercontent.com/RunTimeAdmin/sbomix/main/assets/sbomix-demo.gif" alt="sbomix: from npm install to CycloneDX, SPDX, and AI-BOM in seconds" width="900" />
