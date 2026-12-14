@@ -16,7 +16,7 @@ async function upsertStatement(db, orgId, componentId, osvId, status, justificat
     return rows[0];
 }
 
-async function listStatements(db, orgId, { osvId, componentId } = {}) {
+async function listStatements(db, orgId, { osvId, componentId, limit, offset }) {
     const conditions = ['vx.org_id = $1'];
     const params     = [orgId];
     if (osvId) {
@@ -34,8 +34,9 @@ async function listStatements(db, orgId, { osvId, componentId } = {}) {
          FROM vex_statements vx
          JOIN components c ON c.id = vx.component_id
          WHERE ${conditions.join(' AND ')}
-         ORDER BY vx.updated_at DESC`,
-        params
+         ORDER BY vx.updated_at DESC
+         LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+        [...params, limit + 1, offset]
     );
     return rows;
 }

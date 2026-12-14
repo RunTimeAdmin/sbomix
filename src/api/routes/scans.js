@@ -18,6 +18,12 @@ router.post('/api/v1/scan', scanLimiter, requireScope('sbom:ingest'), async (req
     if (!repo || typeof repo !== 'string' || !repo.trim()) {
         return res.status(400).json({ error: 'repo is required (e.g. "owner/repo")' });
     }
+    if (repo.length > 300) {
+        return res.status(400).json({ error: 'repo must be 300 characters or fewer' });
+    }
+    if (ref !== undefined && ref !== null && (typeof ref !== 'string' || ref.length > 250)) {
+        return res.status(400).json({ error: 'ref must be a string of 250 characters or fewer' });
+    }
     const cleanRepo = repo.trim();
     const cleanRef  = (ref && typeof ref === 'string' && ref.trim()) ? ref.trim() : null;
 

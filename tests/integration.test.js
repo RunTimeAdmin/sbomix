@@ -537,3 +537,106 @@ test('plan limits: parallel hosted scans cannot pass the monthly or active-scan 
         server.close();
     }
 });
+
+// ── Input caps and paged lists (S-15) ────────────────────────────────────────
+
+function getJson(base, apiKey, path, init = {}) {
+    return fetch(base + path, {
+        ...init,
+        headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json', ...(init.headers || {}) },
+    }).then(async (r) => ({ status: r.status, body: await r.json().catch(() => null) }));
+}
+
+async function orgWithComponents(n) {
+    const { orgId, apiKey } = await createTestOrg();
+    const { executeIngestTx } = require('../src/api/services/ingestService');
+    const components = Array.from({ length: n }, (_, i) => ({
+        type: 'library', name: `p${i}`, version: '1.0.0', purl: `pkg:npm/p${i}@1.0.0`,
+    }));
+    await db.tx((c) => executeIngestTx(c, orgId, 'paged-app', {
+        version: '1', cyclonedx: { ...EMPTY_CDX, components },
+    }));
+    const { rows } = await db.query(`SELECT id FROM components WHERE org_id = $1 ORDER BY name`, [orgId]);
+    return { orgId, apiKey, componentIds: rows.map((r) => r.id) };
+}
+
+test('lists: components page with limit and offset, and bad paging is a 400', async (t) => {
+    if (!dbAvailable) return t.skip('Postgres unavailable');
+    const { apiKey } = await orgWithComponents(5);
+    const { server, base } = await routeServer(require('../src/api/routes/apps'));
+    try {
+        let r = await getJson(base, apiKey, '/api/v1/apps/paged-app/components?limit=2');
+        assert.strictEqual(r.status, 200);
+        assert.strictEqual(r.body.components.length, 2);
+        assert.strictEqual(r.body.next_offset, 2);
+
+        r = await getJson(base, apiKey, '/api/v1/apps/paged-app/components?limit=2&offset=4');
+        assert.strictEqual(r.body.components.length, 1);
+        assert.strictEqual(r.body.next_offset, null);
+
+        r = await getJson(base, apiKey, '/api/v1/apps/paged-app/components');
+        assert.strictEqual(r.body.components.length, 5, 'default page holds everything under 1000');
+        assert.strictEqual(r.body.next_offset, null);
+
+        for (const q of ['limit=0', 'limit=1001', 'offset=-1', 'limit=abc']) {
+            assert.strictEqual((await getJson(base, apiKey, `/api/v1/apps/paged-app/vulns?${q}`)).status, 400, q);
+        }
+    } finally {
+        server.close();
+    }
+});
+
+test('search: a repeated or overlong id is a 400', async (t) => {
+    if (!dbAvailable) return t.skip('Postgres unavailable');
+    const { apiKey } = await createTestOrg();
+    const { server, base } = await routeServer(require('../src/api/routes/apps'));
+    try {
+        assert.strictEqual((await getJson(base, apiKey, '/api/v1/search?cve=CVE-1&cve=CVE-2')).status, 400);
+        assert.strictEqual((await getJson(base, apiKey, `/api/v1/search?cve=${'x'.repeat(201)}`)).status, 400);
+        const ok = await getJson(base, apiKey, '/api/v1/search?cve=CVE-2099-0001');
+        assert.strictEqual(ok.status, 200);
+        assert.strictEqual(ok.body.next_offset, null);
+    } finally {
+        server.close();
+    }
+});
+
+test('vex: caps on osv_id, impact_statement and ids, and a paged list', async (t) => {
+    if (!dbAvailable) return t.skip('Postgres unavailable');
+    const { apiKey, componentIds } = await orgWithComponents(3);
+    const { server, base } = await routeServer(require('../src/api/routes/vex'));
+    const post = (body) => getJson(base, apiKey, '/api/v1/vex', { method: 'POST', body: JSON.stringify(body) });
+    const ok = { component_id: componentIds[0], osv_id: 'GHSA-cap-test', status: 'under_investigation' };
+    try {
+        assert.strictEqual((await post({ ...ok, osv_id: 'G'.repeat(201) })).status, 400);
+        assert.strictEqual((await post({ ...ok, impact_statement: 'x'.repeat(2001) })).status, 400);
+        assert.strictEqual((await post({ ...ok, component_id: 'not-a-uuid' })).status, 400);
+        assert.strictEqual((await post({ ...ok, impact_statement: 'x'.repeat(2000) })).status, 201);
+
+        for (const id of componentIds.slice(1)) assert.strictEqual((await post({ ...ok, component_id: id })).status, 201);
+
+        const page = await getJson(base, apiKey, '/api/v1/vex?limit=2');
+        assert.strictEqual(page.body.statements.length, 2);
+        assert.strictEqual(page.body.next_offset, 2);
+        assert.strictEqual((await getJson(base, apiKey, '/api/v1/vex?component_id=not-a-uuid')).status, 400);
+        assert.strictEqual((await getJson(base, apiKey, '/api/v1/vex?osv_id=a&osv_id=b')).status, 400);
+    } finally {
+        server.close();
+    }
+});
+
+test('scan: overlong repo or ref is a 400 before anything is queued', async (t) => {
+    if (!dbAvailable) return t.skip('Postgres unavailable');
+    const { orgId, apiKey } = await createTestOrg();
+    const { server, base } = await routeServer(require('../src/api/routes/scans'));
+    const post = (body) => getJson(base, apiKey, '/api/v1/scan', { method: 'POST', body: JSON.stringify(body) });
+    try {
+        assert.strictEqual((await post({ repo: `sbomix-test/${'r'.repeat(300)}` })).status, 400);
+        assert.strictEqual((await post({ repo: 'sbomix-test/ok', ref: 'b'.repeat(251) })).status, 400);
+        assert.strictEqual((await post({ repo: 'sbomix-test/ok', ref: 42 })).status, 400);
+        const { rows: [c] } = await db.query('SELECT COUNT(*)::int AS n FROM scan_jobs WHERE org_id = $1', [orgId]);
+        assert.strictEqual(c.n, 0);
+    } finally {
+        server.close();
+    }
+});

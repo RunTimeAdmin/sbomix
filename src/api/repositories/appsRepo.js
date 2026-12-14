@@ -69,7 +69,7 @@ async function getLatestSbomForAgentTrustReport(db, orgId, appName) {
     return rows[0] || null;
 }
 
-async function getVulns(db, orgId, appId) {
+async function getVulns(db, orgId, appId, { limit, offset }) {
     const { rows } = await db.query(
         `SELECT v.osv_id, v.cve_id, v.severity, v.cvss_score,
                 v.fixed_version, v.title, v.kev,
@@ -83,13 +83,14 @@ async function getVulns(db, orgId, appId) {
                                     AND vx.osv_id = v.osv_id AND vx.org_id = $1
          WHERE ls.app_id = $2
            AND (vx.status IS NULL OR vx.status != 'not_affected')
-         ORDER BY v.cvss_score DESC NULLS LAST, v.severity, c.name`,
-        [orgId, appId]
+         ORDER BY v.cvss_score DESC NULLS LAST, v.severity, c.name
+         LIMIT $3 OFFSET $4`,
+        [orgId, appId, limit + 1, offset]
     );
     return rows;
 }
 
-async function getComponents(db, orgId, appId) {
+async function getComponents(db, orgId, appId, { limit, offset }) {
     const { rows } = await db.query(
         `SELECT c.name, c.version, c.ecosystem, c.purl,
                 COUNT(v.id) FILTER (WHERE vx.status IS NULL OR vx.status != 'not_affected') AS vuln_count,
@@ -102,8 +103,9 @@ async function getComponents(db, orgId, appId) {
                                      AND vx.osv_id = v.osv_id AND vx.org_id = $1
          WHERE ls.app_id = $2
          GROUP BY c.name, c.version, c.ecosystem, c.purl
-         ORDER BY vuln_count DESC, c.name`,
-        [orgId, appId]
+         ORDER BY vuln_count DESC, c.name
+         LIMIT $3 OFFSET $4`,
+        [orgId, appId, limit + 1, offset]
     );
     return rows;
 }
@@ -119,13 +121,14 @@ async function getVulnsForExplain(db, orgId, appId) {
          LEFT JOIN vex_statements vx
                 ON vx.component_id = c.id AND vx.osv_id = v.osv_id AND vx.org_id = $1
          WHERE ls.app_id = $2 AND (vx.status IS NULL OR vx.status != 'not_affected')
-         ORDER BY v.severity DESC NULLS LAST`,
+         ORDER BY v.severity DESC NULLS LAST
+         LIMIT 1000`,
         [orgId, appId]
     );
     return rows;
 }
 
-async function searchByCveOrOsv(db, orgId, id) {
+async function searchByCveOrOsv(db, orgId, id, { limit, offset }) {
     const { rows } = await db.query(
         `SELECT
            a.name              AS app,
@@ -147,8 +150,9 @@ async function searchByCveOrOsv(db, orgId, id) {
                                     AND vx.osv_id = v.osv_id
                                     AND vx.org_id = v.org_id
          WHERE v.org_id = $1 AND (v.cve_id = $2 OR v.osv_id = $2)
-         ORDER BY v.cvss_score DESC NULLS LAST, a.name`,
-        [orgId, id]
+         ORDER BY v.cvss_score DESC NULLS LAST, a.name
+         LIMIT $3 OFFSET $4`,
+        [orgId, id, limit + 1, offset]
     );
     return rows;
 }

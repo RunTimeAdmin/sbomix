@@ -8,6 +8,7 @@ const { explainVulnRows }           = require('../../explain');
 const { buildAgentTrustReport, renderAgentTrustReportHTML } = require('../../agentTrustReport');
 const appsRepo  = require('../repositories/appsRepo');
 const sbomsRepo = require('../repositories/sbomsRepo');
+const { parsePage, pageOf, PAGE_ERROR } = require('../pagination');
 
 // Adapt a stored SBOM row (cyclonedx/aibom JSONB + a few sboms columns) into
 // the { cyclonedx, aiBom, components, stats } shape buildAgentTrustReport
@@ -45,11 +46,13 @@ router.get('/api/v1/apps', requireScope('sbom:read'), async (req, res) => {
 });
 
 router.get('/api/v1/apps/:name/vulns', requireScope('sbom:read'), async (req, res) => {
+    const page = parsePage(req.query);
+    if (!page) return res.status(400).json(PAGE_ERROR);
     try {
         const app = await appsRepo.findByName(db, req.org.id, req.params.name);
         if (!app) return res.status(404).json({ error: 'App not found' });
-        const vulnerabilities = await appsRepo.getVulns(db, req.org.id, app.id);
-        res.json({ vulnerabilities });
+        const { rows: vulnerabilities, next_offset } = pageOf(await appsRepo.getVulns(db, req.org.id, app.id, page), page);
+        res.json({ vulnerabilities, next_offset });
     } catch (err) {
         console.error('[apps/vulns]', err.message);
         res.status(500).json({ error: 'Internal server error' });
@@ -68,11 +71,13 @@ router.get('/api/v1/apps/:name/sbom', requireScope('sbom:read'), async (req, res
 });
 
 router.get('/api/v1/apps/:name/components', requireScope('sbom:read'), async (req, res) => {
+    const page = parsePage(req.query);
+    if (!page) return res.status(400).json(PAGE_ERROR);
     try {
         const app = await appsRepo.findByName(db, req.org.id, req.params.name);
         if (!app) return res.status(404).json({ error: 'App not found' });
-        const components = await appsRepo.getComponents(db, req.org.id, app.id);
-        res.json({ components });
+        const { rows: components, next_offset } = pageOf(await appsRepo.getComponents(db, req.org.id, app.id, page), page);
+        res.json({ components, next_offset });
     } catch (err) {
         console.error('[apps/components]', err.message);
         res.status(500).json({ error: 'Internal server error' });
@@ -216,10 +221,15 @@ router.get('/api/v1/search', requireScope('sbom:read'), async (req, res) => {
     const { cve, osv } = req.query;
     const id = cve || osv;
     if (!id) return res.status(400).json({ error: 'Provide ?cve= or ?osv= parameter' });
+    if (typeof id !== 'string' || id.length > 200) {
+        return res.status(400).json({ error: 'cve or osv must be a single value of 200 characters or fewer' });
+    }
+    const page = parsePage(req.query);
+    if (!page) return res.status(400).json(PAGE_ERROR);
 
     try {
-        const results = await appsRepo.searchByCveOrOsv(db, req.org.id, id);
-        res.json({ query: id, exposedApps: results.length, results });
+        const { rows: results, next_offset } = pageOf(await appsRepo.searchByCveOrOsv(db, req.org.id, id, page), page);
+        res.json({ query: id, exposedApps: results.length, results, next_offset });
     } catch (err) {
         console.error('[search]', err.message);
         res.status(500).json({ error: 'Internal server error' });
