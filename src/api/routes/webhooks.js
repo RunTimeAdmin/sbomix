@@ -15,6 +15,7 @@ router.post('/webhooks/stripe', express.raw({ type: 'application/json' }), async
     const secret = process.env.STRIPE_WEBHOOK_SECRET;
 
     if (!secret) return res.status(500).json({ error: 'Webhook secret not configured' });
+    if (!stripe) return res.status(500).json({ error: 'Billing not configured' });
 
     let event;
     try {
