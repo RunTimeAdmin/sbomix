@@ -430,7 +430,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: SBOMix
-        uses: RunTimeAdmin/sbomix@v1
+        uses: RunTimeAdmin/sbomix@v2
         with:
           format: both
           fail-on-critical: true
@@ -478,7 +478,7 @@ On every pull request, SBOMix will:
 
 ```yaml
       - name: SBOMix
-        uses: RunTimeAdmin/sbomix@v1
+        uses: RunTimeAdmin/sbomix@v2
         with:
           format: both
           fail-on-critical: true

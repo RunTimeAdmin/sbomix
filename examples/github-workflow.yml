@@ -9,7 +9,7 @@
 #       runs-on: ubuntu-latest
 #       steps:
 #         - uses: actions/checkout@v4
-#         - uses: RunTimeAdmin/sbomix@v1
+#         - uses: RunTimeAdmin/sbomix@v2
 #           with:
 #             format: both
 #             upload-artifact: true
@@ -68,7 +68,7 @@ jobs:
       #   quality-score       SBOM completeness score 0-100
       - name: SBOMix
         id: sbom
-        uses: RunTimeAdmin/sbomix@v1
+        uses: RunTimeAdmin/sbomix@v2
         with:
           format: both
           output-dir: sbom
@@ -99,7 +99,7 @@ jobs:
   #       project: [services/api, services/worker, frontend]
   #   steps:
   #     - uses: actions/checkout@v4
-  #     - uses: RunTimeAdmin/sbomix@v1
+  #     - uses: RunTimeAdmin/sbomix@v2
   #       with:
   #         directory: ${{ matrix.project }}
   #         output-dir: sbom/${{ matrix.project }}
