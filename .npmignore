@@ -9,7 +9,7 @@ agent-trust-report.html
 # Development / CI — not needed by npm consumers
 .env
 .env.*
-.eslintrc.json
+eslint.config.js
 .github/
 docker-compose.yml
 Dockerfile
