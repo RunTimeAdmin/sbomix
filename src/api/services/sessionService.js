@@ -54,6 +54,17 @@ async function createLoginToken(orgId) {
     return token;
 }
 
+// Looks a login token up without using it, for the confirm page.
+async function peekLoginToken(token) {
+    const { rows } = await db.query(
+        `SELECT o.name AS org_name FROM login_tokens t
+         JOIN organizations o ON o.id = t.org_id
+         WHERE t.token_hash = $1 AND t.expires_at > NOW()`,
+        [hmac(token)]
+    );
+    return rows[0] || null;
+}
+
 async function validateLoginToken(token) {
     // Atomic DELETE … RETURNING: one-time use
     const { rows } = await db.query(
@@ -139,6 +150,7 @@ module.exports = {
     sessionCookieHeader,
     clearCookieHeader,
     createLoginToken,
+    peekLoginToken,
     validateLoginToken,
     createSession,
     validateSession,
