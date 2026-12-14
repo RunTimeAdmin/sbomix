@@ -227,6 +227,7 @@ CREATE INDEX idx_scan_jobs_stale_locks ON scan_jobs(status, locked_at) WHERE sta
 -- ── Email verifications ───────────────────────────────────────────────────────
 -- Holds pending registrations until the user clicks the link.
 -- Unique on email so re-registrations overwrite the stale token.
+-- token holds the HMAC-SHA256 (HMAC_SECRET) of the emailed token, not the token.
 CREATE TABLE email_verifications (
     id         UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
     email      TEXT        NOT NULL UNIQUE,

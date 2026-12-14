@@ -38,19 +38,20 @@ async function createOrg(client, name, email, keyHash) {
     return rows[0];
 }
 
-async function findEmailVerification(db, token) {
+// email_verifications.token holds the HMAC of the emailed token, never the token.
+async function findEmailVerification(db, tokenHash) {
     const { rows } = await db.query(
         `SELECT email, org_name FROM email_verifications WHERE token = $1 AND expires_at > NOW()`,
-        [token]
+        [tokenHash]
     );
     return rows[0] || null;
 }
 
-async function deleteEmailVerification(db, token) {
-    await db.query(`DELETE FROM email_verifications WHERE token = $1`, [token]);
+async function deleteEmailVerification(db, tokenHash) {
+    await db.query(`DELETE FROM email_verifications WHERE token = $1`, [tokenHash]);
 }
 
-async function upsertEmailVerification(db, email, orgName, token, expiresAt) {
+async function upsertEmailVerification(db, email, orgName, tokenHash, expiresAt) {
     await db.query(
         `INSERT INTO email_verifications (email, org_name, token, expires_at)
          VALUES ($1, $2, $3, $4)
@@ -59,7 +60,7 @@ async function upsertEmailVerification(db, email, orgName, token, expiresAt) {
                token      = EXCLUDED.token,
                expires_at = EXCLUDED.expires_at,
                created_at = NOW()`,
-        [email, orgName, token, expiresAt]
+        [email, orgName, tokenHash, expiresAt]
     );
 }
 

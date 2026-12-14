@@ -8,6 +8,7 @@ const assert = require('node:assert');
 const http   = require('node:http');
 
 process.env.APP_URL = 'https://sbom.selfhost.test';
+process.env.HMAC_SECRET = process.env.HMAC_SECRET || 'test-secret';   // registration stores an HMAC of the token
 
 const db = require('../src/api/db');
 const emailService = require('../src/api/services/emailService');

@@ -640,3 +640,45 @@ test('scan: overlong repo or ref is a 400 before anything is queued', async (t) 
         server.close();
     }
 });
+
+// ── Email verification tokens (S-16) ─────────────────────────────────────────
+
+test('registration: the verification token is stored as an HMAC, and the emailed link still works', async (t) => {
+    if (!dbAvailable) return t.skip('Postgres unavailable');
+    const crypto = require('crypto');
+    const emailService = require('../src/api/services/emailService');
+    const realSend = emailService.sendEmail;
+    const sent = [];
+    emailService.sendEmail = async (m) => { sent.push(m); };
+    // Required after the stub: registration.js copies sendEmail when it loads.
+    const { server, base } = await routeServer(require('../src/api/routes/registration'));
+    const email = `integration-test-verify-${crypto.randomBytes(6).toString('hex')}@sbomix.test`;
+    try {
+        const reg = await fetch(`${base}/api/v1/register`, {
+            method: 'POST', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ email, orgName: 'Verify Test Org' }),
+        });
+        assert.strictEqual(reg.status, 200);
+        const token = sent[0].html.match(/\/verify\?token=([0-9a-f]{64})/)[1];
+
+        const { rows: [row] } = await db.query('SELECT token FROM email_verifications WHERE email = $1', [email]);
+        assert.notStrictEqual(row.token, token, 'the emailed token is not stored');
+        assert.match(row.token, /^[0-9a-f]{64}$/);
+
+        const fromDb = await fetch(`${base}/verify?token=${row.token}`);
+        assert.strictEqual(fromDb.status, 410, 'the stored value is not a working link');
+
+        const ok = await fetch(`${base}/verify?token=${token}`);
+        assert.strictEqual(ok.status, 200);
+        assert.match(await ok.text(), /Email verified/);
+        const { rows: [org] } = await db.query('SELECT COUNT(*)::int AS n FROM organizations WHERE email = $1', [email]);
+        assert.strictEqual(org.n, 1);
+
+        assert.strictEqual((await fetch(`${base}/verify?token=${token}`)).status, 410, 'one use only');
+        assert.strictEqual((await fetch(`${base}/verify?token=not-hex`)).status, 400);
+    } finally {
+        emailService.sendEmail = realSend;
+        server.close();
+        await db.query('DELETE FROM email_verifications WHERE email = $1', [email]);
+    }
+});
