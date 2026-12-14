@@ -2,7 +2,7 @@
 
 Changes to the sbomix CLI, the GitHub Action and the self-hosted API.
 
-## 2.0.0 (unreleased)
+## 2.0.0 (2026-12-14)
 
 ### Breaking changes
 
