@@ -1,0 +1,74 @@
+'use strict';
+
+// Plan resolution for lapsed subscriptions, and one Stripe trial per org.
+// db.query and the Stripe client are stubbed, so no database or Stripe account is needed.
+
+const { test, before, after } = require('node:test');
+const assert = require('node:assert');
+
+process.env.HMAC_SECRET               = process.env.HMAC_SECRET || 'test-secret';
+process.env.STRIPE_SECRET_KEY         = 'sk_test_placeholder';   // never used: the client is stubbed below
+process.env.STRIPE_PRICE_TEAM_MONTHLY = 'price_team_test';
+
+const db = require('../src/api/db');
+const { stripe, resolveEffectivePlan } = require('../src/api/stripe');
+const express = require('../src/api/node_modules/express');
+const billing = require('../src/api/routes/billing');
+
+let server, base, org, sessions;
+
+before(async () => {
+    db.query = async (sql) => {
+        if (/FROM api_keys k/.test(sql)) return { rows: [{ org_id: 'org_1', scopes: ['org:admin'], org_name: 'o' }] };
+        if (/SELECT email, stripe_customer_id/.test(sql)) return { rows: [org] };
+        return { rows: [] };
+    };
+    stripe.checkout.sessions.create = async (params) => { sessions.push(params); return { url: 'https://checkout.test/s' }; };
+
+    const app = express();
+    app.use(express.json());
+    app.use(billing);
+    server = app.listen(0, '127.0.0.1');
+    await new Promise((r) => server.once('listening', r));
+    base = `http://127.0.0.1:${server.address().port}`;
+});
+
+after(async () => {
+    server.close();
+    await db.pool.end().catch(() => {});
+});
+
+test('lapsed subscriptions drop to free; past_due keeps the plan while Stripe retries', () => {
+    for (const s of ['unpaid', 'canceled', 'paused', 'incomplete', 'incomplete_expired']) {
+        assert.strictEqual(resolveEffectivePlan('team', null, s), 'free', s);
+    }
+    for (const s of ['active', 'trialing', 'past_due', null, undefined]) {
+        assert.strictEqual(resolveEffectivePlan('team', null, s), 'team', String(s));
+    }
+    assert.strictEqual(resolveEffectivePlan('trial', new Date(Date.now() + 86_400_000), null), 'trial');
+    assert.strictEqual(resolveEffectivePlan('trial', new Date(Date.now() - 86_400_000), null), 'free');
+});
+
+async function checkout() {
+    sessions = [];
+    const r = await fetch(`${base}/api/v1/billing/checkout`, {
+        method: 'POST',
+        headers: { authorization: 'Bearer test-key', 'content-type': 'application/json' },
+        body: JSON.stringify({ priceId: 'price_team_test' }),
+    });
+    assert.strictEqual(r.status, 200);
+    assert.strictEqual(sessions.length, 1);
+    return sessions[0].subscription_data;
+}
+
+test('first checkout gets the 14-day trial', async () => {
+    org = { email: 'o@example.com', stripe_customer_id: null };
+    assert.strictEqual((await checkout()).trial_period_days, 14);
+});
+
+test('an org that has checked out before gets no second trial', async () => {
+    org = { email: 'o@example.com', stripe_customer_id: 'cus_returning' };
+    const sub = await checkout();
+    assert.strictEqual(sub.trial_period_days, undefined);
+    assert.strictEqual(sub.metadata.org_id, 'org_1');
+});

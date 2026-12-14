@@ -29,9 +29,9 @@ router.post('/api/v1/scan', scanLimiter, requireScope('sbom:ingest'), async (req
 
     try {
         const { rows: orgRows } = await db.query(
-            `SELECT plan, trial_ends_at FROM organizations WHERE id = $1`, [req.org.id]
+            `SELECT plan, subscription_status, trial_ends_at FROM organizations WHERE id = $1`, [req.org.id]
         );
-        const plan   = resolveEffectivePlan(orgRows[0]?.plan, orgRows[0]?.trial_ends_at);
+        const plan   = resolveEffectivePlan(orgRows[0]?.plan, orgRows[0]?.trial_ends_at, orgRows[0]?.subscription_status);
         const limits = PLAN_LIMITS[plan] || PLAN_LIMITS.free;
 
         const { rows: scanRows } = await db.query(
