@@ -7,7 +7,8 @@ const { scanLimiter }          = require('../middleware/rateLimits');
 const { enqueueScanJob, countActiveScansForOrg } = require('../services/scanQueue');
 const { parseGitHubTarget }    = require('../../github');
 const scanJobsRepo             = require('../repositories/scanJobsRepo');
-const { PLAN_LIMITS, resolveEffectivePlan } = require('../stripe');
+const orgsRepo                 = require('../repositories/orgsRepo');
+const { PLAN_LIMITS, resolveEffectivePlan } = require('../plans');
 
 const router = express.Router();
 
@@ -28,30 +29,33 @@ router.post('/api/v1/scan', scanLimiter, requireScope('sbom:ingest'), async (req
     }
 
     try {
-        const { rows: orgRows } = await db.query(
-            `SELECT plan, subscription_status, trial_ends_at FROM organizations WHERE id = $1`, [req.org.id]
-        );
-        const plan   = resolveEffectivePlan(orgRows[0]?.plan, orgRows[0]?.trial_ends_at, orgRows[0]?.subscription_status);
-        const limits = PLAN_LIMITS[plan] || PLAN_LIMITS.free;
+        // Check and enqueue under the org row lock, so parallel requests cannot
+        // all pass the monthly or active-scan check before any job is inserted.
+        const { status, body } = await db.tx(async (client) => {
+            const org    = await orgsRepo.lockForPlanLimits(client, req.org.id);
+            const plan   = resolveEffectivePlan(org?.plan, org?.trial_ends_at, org?.subscription_status);
+            const limits = PLAN_LIMITS[plan] || PLAN_LIMITS.free;
 
-        const { rows: scanRows } = await db.query(
-            `SELECT COUNT(*) AS cnt FROM scan_jobs WHERE org_id = $1 AND created_at >= date_trunc('month', NOW())`,
-            [req.org.id]
-        );
-        if (Number(scanRows[0].cnt) >= limits.scansPerMonth) {
-            return res.status(402).json({
-                error: `Monthly scan limit reached (${limits.scansPerMonth.toLocaleString()} for ${plan} plan). Upgrade or wait until next month.`,
-                upgrade: true,
-            });
-        }
+            const { rows: scanRows } = await client.query(
+                `SELECT COUNT(*) AS cnt FROM scan_jobs WHERE org_id = $1 AND created_at >= date_trunc('month', NOW())`,
+                [req.org.id]
+            );
+            if (Number(scanRows[0].cnt) >= limits.scansPerMonth) {
+                return { status: 402, body: {
+                    error: `Monthly scan limit reached (${limits.scansPerMonth.toLocaleString()} for ${plan} plan). Upgrade or wait until next month.`,
+                    upgrade: true,
+                } };
+            }
 
-        const active = await countActiveScansForOrg(req.org.id);
-        if (active >= 2) {
-            return res.status(429).json({ error: 'You already have active scans running. Wait for them to complete.' });
-        }
+            const active = await countActiveScansForOrg(req.org.id, client);
+            if (active >= 2) {
+                return { status: 429, body: { error: 'You already have active scans running. Wait for them to complete.' } };
+            }
 
-        const jobId = await enqueueScanJob(req.org.id, cleanRepo, cleanRef);
-        res.status(202).json({ jobId });
+            const jobId = await enqueueScanJob(req.org.id, cleanRepo, cleanRef, client);
+            return { status: 202, body: { jobId } };
+        });
+        res.status(status).json(body);
     } catch (err) {
         console.error('[scan/create]', err.message);
         res.status(500).json({ error: 'Internal server error' });

@@ -8,6 +8,8 @@ Changes to the sbomix CLI, the GitHub Action and the self-hosted API.
 
 - Self-hosted API: a subscription that Stripe has stopped billing (unpaid, canceled, paused or incomplete) now counts as the free plan. Before, it kept the paid plan's limits. A past-due subscription keeps its plan while Stripe retries the payment.
 - Self-hosted API: only an org's first checkout gets the 14-day Stripe trial. Cancelling and subscribing again no longer starts a new trial.
+- Self-hosted API: plan limits now hold under parallel requests. The app and monthly scan checks run inside the ingest transaction with the org row locked, so parallel uploads can no longer pass the same check (10 parallel uploads of new apps all got in on a 1-app plan). Hosted scans check and queue the same way, so parallel requests can no longer start more than 2 scans at once or go past the monthly cap.
+- Self-hosted API: a hosted scan now counts toward the app limit and the monthly SBOM limit when it is saved. A scan of a new repository on a plan that is out of apps ends as failed with the upgrade message.
 - Self-hosted API: starts again without `STRIPE_SECRET_KEY`. Since stripe 22 it crashed at startup when the key was unset. Without a key the billing routes answer 503 and the Stripe webhook answers 500 "Billing not configured".
 
 ## 2.0.0 (2026-12-14)

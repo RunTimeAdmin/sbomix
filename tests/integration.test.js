@@ -434,3 +434,106 @@ test('download: an app name cannot add parameters to Content-Disposition', async
         server.close();
     }
 });
+
+// ── Plan limits under concurrency (S-08) ─────────────────────────────────────
+// New test orgs resolve to the free plan: 1 app, 50 scans a month.
+
+async function routeServer(router) {
+    const express = require('../src/api/node_modules/express');
+    const app = express();
+    app.use(express.json());
+    app.use(router);
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise((r) => server.once('listening', r));
+    return { server, base: `http://127.0.0.1:${server.address().port}` };
+}
+
+const EMPTY_CDX = { bomFormat: 'CycloneDX', specVersion: '1.6', version: 1, components: [] };
+
+function postIngest(base, apiKey, appName) {
+    return fetch(`${base}/api/v1/ingest`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ app: appName, version: '1.0', cyclonedx: EMPTY_CDX }),
+    }).then((r) => r.status);
+}
+
+function countStatuses(statuses) {
+    return statuses.reduce((m, s) => ({ ...m, [s]: (m[s] || 0) + 1 }), {});
+}
+
+test('plan limits: parallel ingests of new apps cannot pass the app limit', async (t) => {
+    if (!dbAvailable) return t.skip('Postgres unavailable');
+    const { orgId, apiKey } = await createTestOrg();
+    const { server, base } = await routeServer(require('../src/api/routes/ingest'));
+    try {
+        const statuses = await Promise.all(
+            Array.from({ length: 10 }, (_, i) => postIngest(base, apiKey, `race-app-${i}`))
+        );
+        assert.deepStrictEqual(countStatuses(statuses), { 201: 1, 402: 9 });
+        const { rows: [c] } = await db.query('SELECT COUNT(*)::int AS n FROM applications WHERE org_id = $1', [orgId]);
+        assert.strictEqual(c.n, 1);
+    } finally {
+        server.close();
+    }
+});
+
+test('plan limits: parallel ingests cannot pass the monthly scan limit', async (t) => {
+    if (!dbAvailable) return t.skip('Postgres unavailable');
+    const { orgId, apiKey } = await createTestOrg();
+    const { executeIngestTx } = require('../src/api/services/ingestService');
+    for (let i = 0; i < 49; i++) {
+        await db.tx((c) => executeIngestTx(c, orgId, 'monthly-app', { version: `0.${i}`, cyclonedx: EMPTY_CDX }));
+    }
+    const { server, base } = await routeServer(require('../src/api/routes/ingest'));
+    try {
+        const statuses = await Promise.all(
+            Array.from({ length: 10 }, () => postIngest(base, apiKey, 'monthly-app'))
+        );
+        assert.deepStrictEqual(countStatuses(statuses), { 201: 1, 402: 9 });
+        const { rows: [c] } = await db.query('SELECT COUNT(*)::int AS n FROM sboms WHERE org_id = $1', [orgId]);
+        assert.strictEqual(c.n, 50);
+    } finally {
+        server.close();
+    }
+});
+
+test('plan limits: the hosted-scan ingest step enforces the app limit', async (t) => {
+    if (!dbAvailable) return t.skip('Postgres unavailable');
+    const { orgId } = await createTestOrg();
+    const { executeIngestTx, PlanLimitError } = require('../src/api/services/ingestService');
+    await db.tx((c) => executeIngestTx(c, orgId, 'owner/first', { version: '1', cyclonedx: EMPTY_CDX }));
+    await assert.rejects(
+        db.tx((c) => executeIngestTx(c, orgId, 'owner/second', { version: '1', cyclonedx: EMPTY_CDX })),
+        (err) => err instanceof PlanLimitError && /up to 1 app\b/.test(err.message)
+    );
+    // An existing app is not a new app.
+    await db.tx((c) => executeIngestTx(c, orgId, 'owner/first', { version: '2', cyclonedx: EMPTY_CDX }));
+});
+
+test('plan limits: parallel hosted scans cannot pass the monthly or active-scan limits', async (t) => {
+    if (!dbAvailable) return t.skip('Postgres unavailable');
+    const { orgId, apiKey } = await createTestOrg();
+    const { server, base } = await routeServer(require('../src/api/routes/scans'));
+    const post = (i) => fetch(`${base}/api/v1/scan`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ repo: `sbomix-test/race-${i}` }),
+    }).then((r) => r.status);
+    try {
+        // Active-scan cap of 2.
+        let statuses = await Promise.all(Array.from({ length: 8 }, (_, i) => post(i)));
+        assert.deepStrictEqual(countStatuses(statuses), { 202: 2, 429: 6 });
+
+        // Monthly cap: 49 finished jobs this month leave room for one more.
+        await db.query(`UPDATE scan_jobs SET status = 'done' WHERE org_id = $1`, [orgId]);
+        await db.query(
+            `INSERT INTO scan_jobs (org_id, repo, status, timeout_at)
+             SELECT $1, 'sbomix-test/seed', 'done', NOW() FROM generate_series(1, 47)`, [orgId]
+        );
+        statuses = await Promise.all(Array.from({ length: 8 }, (_, i) => post(100 + i)));
+        assert.deepStrictEqual(countStatuses(statuses), { 202: 1, 402: 7 });
+    } finally {
+        server.close();
+    }
+});

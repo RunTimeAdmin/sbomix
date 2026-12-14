@@ -63,8 +63,21 @@ async function upsertEmailVerification(db, email, orgName, token, expiresAt) {
     );
 }
 
+// Locks the org row until the transaction ends, so concurrent requests for one
+// org check and use their plan limits one at a time. NO KEY UPDATE still lets
+// other transactions insert rows that reference the org.
+async function lockForPlanLimits(db, orgId) {
+    const { rows } = await db.query(
+        `SELECT plan, subscription_status, trial_ends_at
+         FROM organizations WHERE id = $1 FOR NO KEY UPDATE`,
+        [orgId]
+    );
+    return rows[0] || null;
+}
+
 module.exports = {
     findByEmail,
+    lockForPlanLimits,
     getSettings,
     updateVulnAlerts,
     deleteOrg,

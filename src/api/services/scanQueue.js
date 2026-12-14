@@ -2,8 +2,8 @@
 
 const db = require('../db');
 
-async function enqueueScanJob(orgId, repo, ref) {
-    const { rows } = await db.query(
+async function enqueueScanJob(orgId, repo, ref, q = db) {
+    const { rows } = await q.query(
         `INSERT INTO scan_jobs (org_id, repo, ref, timeout_at)
          VALUES ($1, $2, $3, NOW() + INTERVAL '3 minutes')
          RETURNING id`,
@@ -12,8 +12,8 @@ async function enqueueScanJob(orgId, repo, ref) {
     return rows[0].id;
 }
 
-async function countActiveScansForOrg(orgId) {
-    const { rows } = await db.query(
+async function countActiveScansForOrg(orgId, q = db) {
+    const { rows } = await q.query(
         `SELECT COUNT(*) AS cnt FROM scan_jobs WHERE org_id = $1 AND status IN ('pending', 'running')`,
         [orgId]
     );
