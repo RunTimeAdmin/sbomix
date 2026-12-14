@@ -1,5 +1,5 @@
 'use strict';
-const { createSession, sessionCookieHeader } = require('../services/sessionService');
+const { createSession, sessionCookieHeader, createLoginToken } = require('../services/sessionService');
 
 function esc(s) {
     return String(s)
@@ -163,6 +163,10 @@ router.post('/api/v1/register', registerLimiter, async (req, res) => {
     }
 });
 
+// Key recovery sends a one-time sign-in link, not a key (S-17). It used to
+// create a new org:admin key on every request, so anyone who knew an owner's
+// email could fill that org's key list. The owner signs in and creates a key
+// in the dashboard.
 router.post('/api/v1/resend-key', resendKeyLimiter, async (req, res) => {
     const { email } = req.body;
 
@@ -176,30 +180,27 @@ router.post('/api/v1/resend-key', resendKeyLimiter, async (req, res) => {
         const org = await orgsRepo.findByEmail(db, cleanEmail);
 
         if (org) {
-            const apiKey  = generateApiKey();
-            const keyHash = hashApiKey(apiKey);
-            await keysRepo.createKey(db, org.id, 'recovery', keyHash, ['org:admin']);
+            const token    = await createLoginToken(org.id);
+            const loginUrl = `${APP_URL}/auth?token=${token}`;
 
             await sendEmail({
                 to: cleanEmail,
-                subject: 'Your SBOMix API Key (recovery)',
+                subject: 'Sign in to SBOMix to get a new API key',
                 html: `
 <!DOCTYPE html><html><body style="background:#0d1117;color:#e6edf3;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;padding:40px;max-width:560px;margin:0 auto">
-<h1 style="font-size:22px;font-weight:700;margin-bottom:6px"><span style="color:#3fb950">SBOMix</span> — API key recovery</h1>
-<p style="color:#8b949e;margin-bottom:28px">Here is a new API key for <strong style="color:#e6edf3">${esc(org.name)}</strong>. This key has <strong>org:admin</strong> access.</p>
-<p style="margin-bottom:10px;font-weight:600">New API key</p>
-<div style="background:#161b22;border:1px solid #30363d;border-radius:8px;padding:16px 20px;font-family:monospace;font-size:13px;word-break:break-all;color:#3fb950;margin-bottom:6px">${apiKey}</div>
-<p style="color:#8b949e;font-size:12px;margin-bottom:28px">⚠ Save this key — it won't be shown again.</p>
-<p style="color:#8b949e;font-size:13px">If you didn't request this, you can ignore it — your existing keys remain active.</p>
-<p style="margin-top:16px"><a href="${APP_URL}/dashboard" style="color:#58a6ff">Open dashboard →</a></p>
+<h1 style="font-size:22px;font-weight:700;margin-bottom:6px"><span style="color:#3fb950">SBOMix</span> API key recovery</h1>
+<p style="color:#8b949e;margin-bottom:28px">Sign in to <strong style="color:#e6edf3">${esc(org.name)}</strong>, then create a new key under API keys in the dashboard. This link expires in 15 minutes and works once.</p>
+<a href="${loginUrl}" style="display:inline-block;background:#238636;color:#fff;padding:12px 24px;border-radius:6px;text-decoration:none;font-weight:600;font-size:15px;margin-bottom:28px">Sign in to dashboard</a>
+<p style="color:#8b949e;font-size:13px">If you didn't ask for this, ignore it. Nothing has changed on your account, and your existing keys still work.</p>
+<p style="color:#484f58;font-size:11px;margin-top:8px">Link: ${loginUrl}</p>
 </body></html>`,
             });
         }
 
-        res.json({ message: 'If that email is registered, a new API key has been sent.' });
+        res.json({ message: 'If that email is registered, a sign-in link is on its way (valid 15 minutes).' });
     } catch (err) {
         console.error('[resend-key]', err.message);
-        res.status(500).json({ error: 'Request failed — please try again' });
+        res.status(500).json({ error: 'Request failed, please try again' });
     }
 });
 
