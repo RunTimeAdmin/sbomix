@@ -28,6 +28,21 @@ function newState() {
     return s;
 }
 
+// The state is also set in a cookie at /auth/github and must come back from the
+// same browser. Without that, a callback URL the attacker started (their code,
+// their state) signs the victim into the attacker's org (login CSRF).
+const STATE_COOKIE = 'sbomix_gh_state';
+
+function stateCookie(value, maxAge) {
+    const secure = process.env.NODE_ENV !== 'development' ? '; Secure' : '';
+    return `${STATE_COOKIE}=${value}; HttpOnly; SameSite=Lax; Path=/auth/github; Max-Age=${maxAge}${secure}`;
+}
+
+function cookieState(req) {
+    const m = (req.headers.cookie || '').match(/(?:^|;\s*)sbomix_gh_state=([0-9a-f]{32})(?:;|$)/);
+    return m ? m[1] : null;
+}
+
 function consumeState(s) {
     if (typeof s !== 'string' || !_states.has(s)) return false;
     const ts = _states.get(s);
@@ -42,15 +57,19 @@ router.get('/auth/github', (_req, res) => {
     url.searchParams.set('client_id',    CLIENT_ID);
     url.searchParams.set('redirect_uri', CALLBACK_URL);
     url.searchParams.set('scope',        'read:user user:email');
-    url.searchParams.set('state',        newState());
+    const state = newState();
+    url.searchParams.set('state',        state);
+    res.setHeader('Set-Cookie', stateCookie(state, STATE_TTL / 1000));
     res.redirect(url.toString());
 });
 
 // GET /auth/github/callback — exchange code, find-or-create org, set session
 router.get('/auth/github/callback', async (req, res) => {
     const { code, state, error } = req.query;
+    const sameBrowser = typeof state === 'string' && state === cookieState(req);
+    res.setHeader('Set-Cookie', stateCookie('', 0));
 
-    if (error || typeof code !== 'string' || !consumeState(state)) {
+    if (error || typeof code !== 'string' || !sameBrowser || !consumeState(state)) {
         return res.redirect(error === 'access_denied'
             ? '/login'
             : '/login?error=invalid');
@@ -82,13 +101,22 @@ router.get('/auth/github/callback', async (req, res) => {
         ]);
         const [ghUser, ghEmails] = await Promise.all([userRes.json(), emailsRes.json()]);
 
+        // A failed /user call (rate limit, outage) has no id. String(undefined)
+        // would match any other org stored under github_id 'undefined'.
+        if (!userRes.ok || !Number.isSafeInteger(ghUser.id) || ghUser.id <= 0) {
+            console.error('[github-auth] /user failed:', userRes.status);
+            return res.redirect('/login?error=github_user');
+        }
+
         const githubId    = String(ghUser.id);
         const githubLogin = ghUser.login || 'github-user';
         const emails      = Array.isArray(ghEmails) ? ghEmails : [];
         const primary     = emails.find(e => e.primary && e.verified)
                          || emails.find(e => e.verified)
                          || null;
-        const email       = primary?.email || ghUser.email || null;
+        // Only a verified address from /user/emails may link to an existing org.
+        // ghUser.email is the public profile email, which GitHub does not verify.
+        const email       = primary?.email || null;
 
         // find-or-create org, then set session
         // Returns { orgId, newApiKey } — newApiKey is only set for brand-new orgs

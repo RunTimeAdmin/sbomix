@@ -62,7 +62,7 @@ if (err) {
     ? 'That login link has expired or already been used. Request a new one below.'
     : err === 'invalid'
     ? 'Invalid login link.'
-    : err === 'github_token'
+    : err === 'github_token' || err === 'github_user'
     ? 'GitHub sign-in failed — please try again.'
     : 'Something went wrong — please try again.';
 }
