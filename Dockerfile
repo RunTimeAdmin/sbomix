@@ -1,4 +1,4 @@
-FROM node:20-alpine AS deps
+FROM node:22-alpine AS deps
 WORKDIR /app
 # CLI deps (published to npm)
 COPY package*.json ./
@@ -7,7 +7,7 @@ RUN npm ci --omit=dev
 COPY src/api/package*.json ./src/api/
 RUN npm ci --omit=dev --prefix ./src/api
 
-FROM node:20-alpine
+FROM node:22-alpine
 RUN apk add --no-cache git
 ENV NODE_ENV=production
 WORKDIR /app

@@ -12,7 +12,8 @@ jobs:
 
     strategy:
       matrix:
-        node: ['18', '20', '22']
+        # 22.12 is the engines floor: commander 15 (ESM-only) declares it.
+        node: ['22.12', '22', '24']
 
     steps:
       - uses: actions/checkout@v7
@@ -26,6 +27,11 @@ jobs:
         run: |
           npm ci
           npm ci --prefix src/api
+
+      - name: Start the CLI
+        # The unit tests never load bin/, so a dependency that cannot load on
+        # this Node version (commander 15 on Node 18) would otherwise pass.
+        run: node bin/sbomix.js --version
 
       - name: Run tests
         run: npm test
@@ -63,7 +69,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version: '22'
           cache: npm
 
       - name: Install dependencies (CLI + API)
@@ -85,7 +91,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version: '22'
           cache: npm
 
       - run: npm ci
@@ -99,7 +105,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version: '22'
           cache: npm
 
       - run: npm ci
@@ -107,14 +113,18 @@ jobs:
         run: npm pack --dry-run
 
   cli-smoke:
-    name: CLI smoke test
+    name: CLI smoke test (Node ${{ matrix.node }})
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        # The engines floor and the newest LTS.
+        node: ['22.12', '24']
     steps:
       - uses: actions/checkout@v7
 
       - uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version: ${{ matrix.node }}
           cache: npm
 
       - run: npm ci
