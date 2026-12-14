@@ -15,7 +15,7 @@ router.get('/api/v1/billing', requireScope('org:admin'), async (req, res) => {
             [req.org.id]
         );
         const org          = rows[0];
-        const effectivePlan = resolveEffectivePlan(org.plan, org.trial_ends_at);
+        const effectivePlan = resolveEffectivePlan(org.plan, org.trial_ends_at, org.subscription_status);
         res.json({
             plan:               org.plan || 'free',
             effective_plan:     effectivePlan,
@@ -70,7 +70,10 @@ router.post('/api/v1/billing/checkout', requireScope('org:admin'), async (req, r
             mode: 'subscription',
             line_items: [{ price: priceId, quantity: 1 }],
             subscription_data: {
-                trial_period_days: 14,
+                // One Stripe trial per org: an org that has checked out before
+                // has a customer id, and cancelling and re-subscribing must not
+                // start another free 14 days.
+                ...(org.stripe_customer_id ? {} : { trial_period_days: 14 }),
                 metadata: { org_id: req.org.id },
             },
             metadata:    { org_id: req.org.id },
