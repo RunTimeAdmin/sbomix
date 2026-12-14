@@ -1,7 +1,5 @@
 'use strict';
 
-const OpenAI = require('openai');
-
 let _client = null;
 let _model  = null;
 
@@ -43,6 +41,9 @@ function getClientAndModel() {
         );
     }
 
+    // Loaded here, not at the top: the CLI requires this module on every run,
+    // and only --explain needs the SDK.
+    const OpenAI = require('openai');
     _client = new OpenAI({
         apiKey:  apiKey || 'local',
         baseURL,
