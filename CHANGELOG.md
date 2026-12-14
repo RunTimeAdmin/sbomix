@@ -8,7 +8,7 @@ Changes to the sbomix CLI, the GitHub Action and the self-hosted API.
 
 - Self-hosted API: API keys can expire. New keys expire after 365 days unless you pick 30, 90 or 365 days or "never" (dashboard picker, or `expires_in_days` on `POST /api/v1/keys`, 1 to 730 or `null`). This includes the first key made at sign-up. Existing keys do not expire and show as "No expiry". The key list returns `expires_at`, and the dashboard shows an Expires column with keys due within 14 days in yellow. An expired key gets 401 with the date. Run `deploy/migrate_010_key_expiry.sql` with the upgrade.
 - API: responses to a key-authenticated request carry `SBOMix-Key-Expires` (the date, or `never`).
-- GitHub Action: warns in the workflow log when the API key has under 14 days left, and a failed upload now prints the API's error message (for example, that the key expired).
+- GitHub Action: warns in the workflow log when the API key has 14 or fewer days left, and a failed upload now prints the API's error message (for example, that the key expired).
 
 ### Fixed
 

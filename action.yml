@@ -195,12 +195,13 @@ runs:
         fi
         cat "$RUNNER_TEMP/sbomix-response.json"; echo
 
-        # Warn while there is still time to rotate: the API sends the key's
+        # Warn while there is still time to rotate (14 days or fewer, counted
+        # like the dashboard): the API sends the key's
         # expiry date, or "never", on every response.
         EXPIRES=$(grep -i '^sbomix-key-expires:' "$RUNNER_TEMP/sbomix-headers.txt" | tail -1 | cut -d' ' -f2 | tr -d '\r')
         if [[ "$EXPIRES" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]; then
-          DAYS=$(jq -rn --arg e "$EXPIRES" '((($e | fromdateiso8601) - now) / 86400) | floor')
-          if [ "$DAYS" -lt 14 ]; then
+          DAYS=$(jq -rn --arg e "$EXPIRES" '((($e | fromdateiso8601) - now) / 86400) | ceil')
+          if [ "$DAYS" -le 14 ]; then
             echo "::warning title=SBOMix API key expires soon::The SBOMix API key in this workflow expires on ${EXPIRES%%T*} (in $DAYS days). Create a new key in the SBOMix dashboard and update the secret."
           fi
         fi
