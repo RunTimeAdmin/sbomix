@@ -172,6 +172,7 @@ program
     .option('--aibom-format <fmt>',     'AI-BOM format: json|yaml',                'json')
     .option('--profile <name>',         'Report profile: crypto-agent (adds signing-surface + MCP tool-surface report)')
     .option('--cra',                    'CRA readiness — plain-language evidence & gap report (EU Cyber Resilience Act)')
+    .option('--prompt-snippets',        'Copy the first 400 chars of each prompt file (CLAUDE.md, AGENTS.md...) into the AI-BOM')
     .option('--ai-bom',                 'AI-BOM report — models, providers, datasets, MCP servers & agent tooling as supply-chain components')
     .option('--license-check',          'Flag forbidden/restricted licenses; exit 1 if any found')
     .option('--explain',                'AI remediation advice (requires EXPLAIN_API_KEY; defaults to Claude Haiku)')
@@ -241,6 +242,7 @@ async function runScan(source, opts) {
                 recursive:   opts.recursive,
                 docker:      opts.docker,
                 format:      opts.format,
+                promptSnippets: opts.promptSnippets,
                 sourceLabel: source,   // what the user typed — used in the "no lock files" message
             });
 

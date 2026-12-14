@@ -146,6 +146,8 @@ function detectAIArtifacts(dir, { maxDepth = 4 } = {}) {
         try { entries = fs.readdirSync(cur, { withFileTypes: true }); } catch { return; }
 
         for (const e of entries) {
+            // Symlinks can point outside the repo (a linked .env, config.json or weight file).
+            if (e.isSymbolicLink()) continue;
             if (e.isDirectory()) {
                 if (!SKIP_DIRS.has(e.name)) walk(path.join(cur, e.name), depth + 1);
                 continue;

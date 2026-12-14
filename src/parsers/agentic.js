@@ -80,11 +80,11 @@ function walkAgentic(root, maxDepth = 4) {
     // Nested well-known paths checked directly (cheap, deterministic)
     for (const rel of MCP_NESTED) {
         const p = path.join(root, rel);
-        if (fs.existsSync(p)) mcpFiles.push(p);
+        if (isFileInsideRoot(root, p)) mcpFiles.push(p);
     }
     for (const rel of PROMPT_NESTED) {
         const p = path.join(root, rel);
-        if (fs.existsSync(p)) promptFiles.push(p);
+        if (isFileInsideRoot(root, p)) promptFiles.push(p);
     }
 
     (function walk(dir, depth) {
@@ -92,6 +92,8 @@ function walkAgentic(root, maxDepth = 4) {
         let entries;
         try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
         for (const e of entries) {
+            // A symlink can point outside the scanned repo (CLAUDE.md -> ~/.ssh/id_rsa).
+            if (e.isSymbolicLink()) continue;
             const full = path.join(dir, e.name);
             if (e.isDirectory()) {
                 if (!SKIP_DIRS.has(e.name)) walk(full, depth + 1);
@@ -109,6 +111,15 @@ function walkAgentic(root, maxDepth = 4) {
 }
 
 function dedupe(arr) { return [...new Set(arr)]; }
+
+// True only for a regular file whose real path stays under root. Rejects a
+// symlinked file and a file reached through a symlinked parent directory.
+function isFileInsideRoot(root, p) {
+    try {
+        if (!fs.lstatSync(p).isFile()) return false;
+        return fs.realpathSync(p).startsWith(fs.realpathSync(root) + path.sep);
+    } catch { return false; }
+}
 
 /**
  * Parse an MCP config file into a normalized server list.
@@ -161,13 +172,13 @@ function parseMCPConfig(filePath) {
  * Detect all agentic context under a project root.
  * @returns {{ mcpServers, prompts, boundaries }}
  */
-function detectAgenticContext(root, { maxDepth = 4 } = {}) {
+function detectAgenticContext(root, { maxDepth = 4, promptSnippets = false } = {}) {
     const { mcpFiles, promptFiles } = walkAgentic(root, maxDepth);
 
     const mcpServers = [];
     for (const f of mcpFiles) mcpServers.push(...parseMCPConfig(f));
 
-    const prompts = promptFiles.map(processPromptFile);
+    const prompts = promptFiles.map((fp) => processPromptFile(fp, promptSnippets));
 
     // Aggregate execution boundary across all MCP servers (Least Agency view)
     const boundaries = summarizeBoundaries(mcpServers);
@@ -198,7 +209,8 @@ function summarizeBoundaries(servers) {
 
 function safeSize(fp) { try { return fs.statSync(fp).size; } catch { return null; } }
 
-function processPromptFile(fp) {
+// The snippet copies file text into the AI-BOM, so it is opt-in only.
+function processPromptFile(fp, includeSnippet) {
     try {
         const fd  = fs.openSync(fp, 'r');
         const buf = Buffer.allocUnsafe(MAX_PROMPT_BYTES);
@@ -207,15 +219,16 @@ function processPromptFile(fp) {
         finally { fs.closeSync(fd); }
         const h = crypto.createHash('sha256');
         h.update(buf.subarray(0, n));
-        return {
+        const out = {
             path:      fp,
             name:      path.basename(fp),
             sha256:    h.digest('hex'),
-            snippet:   buf.toString('utf8', 0, Math.min(n, 400)).replace(/\s+/g, ' ').trim(),
             sizeBytes: safeSize(fp),
         };
+        if (includeSnippet) out.snippet = buf.toString('utf8', 0, Math.min(n, 400)).replace(/\s+/g, ' ').trim();
+        return out;
     } catch {
-        return { path: fp, name: path.basename(fp), sha256: null, snippet: '', sizeBytes: null };
+        return { path: fp, name: path.basename(fp), sha256: null, sizeBytes: null };
     }
 }
 

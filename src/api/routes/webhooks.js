@@ -24,9 +24,17 @@ router.post('/webhooks/stripe', express.raw({ type: 'application/json' }), async
     try {
         switch (event.type) {
 
-            case 'checkout.session.completed': {
+            case 'checkout.session.completed':
+            case 'checkout.session.async_payment_succeeded': {
                 const session = event.data.object;
                 if (session.mode !== 'subscription') break;
+                // A delayed payment method (bank debit) completes checkout before the
+                // money settles. Upgrade only once it has; Stripe then sends
+                // async_payment_succeeded. A trial checkout is 'no_payment_required'.
+                if (session.payment_status !== 'paid' && session.payment_status !== 'no_payment_required') {
+                    console.log(`[stripe] ${event.type} org=${session.metadata?.org_id} payment_status=${session.payment_status}, plan not changed`);
+                    break;
+                }
                 const orgId  = session.metadata?.org_id;
                 const subId  = session.subscription;
                 const custId = session.customer;
@@ -42,7 +50,7 @@ router.post('/webhooks/stripe', express.raw({ type: 'application/json' }), async
                      WHERE id = $6`,
                     [plan, custId, subId, sub.status, sub.current_period_end, orgId]
                 );
-                console.log(`[stripe] checkout.completed org=${orgId} plan=${plan}`);
+                console.log(`[stripe] ${event.type} org=${orgId} plan=${plan}`);
                 break;
             }
 

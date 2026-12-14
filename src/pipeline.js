@@ -37,6 +37,7 @@ const { buildAIBomDocument, attachToCycloneDX } = require('./ai/document');
  * @param {boolean} [opts.aibom]     - detect AI/ML components and assess threats (default: true)
  * @param {boolean} [opts.aibomEnrich] - run HuggingFace Hub enrichment for AI components
  *                                        (network). Defaults to opts.vulns — off on fast scans.
+ * @param {boolean} [opts.promptSnippets] - copy the first 400 chars of each prompt file into the AI BOM (default: false)
  * @param {object}  [opts.signingKeys] - { classicalPrivateKey, classicalPublicKey, pqcPrivateKey?, pqcPublicKey? }
  *                                        when present, the AI BOM lineage is cryptographically signed
  */
@@ -89,7 +90,7 @@ async function generateFromDirectory(dir, opts = {}) {
             const pypiComps = allComponents.filter((c) => c.ecosystem === 'pypi');
             // Weight hashing is local but I/O-heavy on large models — follow the
             // same gate as enrichment so the server fast scan stays fast.
-            aiLocal = detectAILocal(dir, pypiComps, { hashWeights: runAIEnrich });
+            aiLocal = detectAILocal(dir, pypiComps, { hashWeights: runAIEnrich, promptSnippets: opts.promptSnippets === true });
             allComponents.push(...aiLocal.components);
         } catch (e) {
             console.warn(`[sbomix] AI BOM warning: ${e.message}`);

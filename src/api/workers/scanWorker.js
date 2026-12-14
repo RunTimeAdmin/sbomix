@@ -14,7 +14,7 @@ const { executeIngestTx }       = require('../services/ingestService');
 const { sendScanCompleteEmail, sendVulnAlertIfNew } = require('../services/emailService');
 const { osvEnrichAsync }        = require('../services/postIngestAnalysis');
 const { parseGitHubTarget, cloneRepoAsync } = require('../../github');
-const { generateFromDirectory } = require('../../pipeline');
+const { runPipelineInThread }   = require('./pipelineThread');
 const { applyKEVAfterIngest }   = require('../../kev');
 
 const WORKER_ID      = `worker-${crypto.randomBytes(4).toString('hex')}`;
@@ -46,13 +46,14 @@ async function runJob(job) {
 
         let result;
         try {
-            result = await generateFromDirectory(cloned.dir, {
+            // Same deadline as the clone: TIMEOUT_MS covers the whole job, parsing included.
+            result = await runPipelineInThread(cloned.dir, {
                 name:      target.repo,
                 version:   ref || cloned.commitSha?.slice(0, 7) || 'unknown',
                 vulns:     false,
                 licenses:  false,
                 recursive: true,
-            });
+            }, startedAt + TIMEOUT_MS - Date.now());
         } catch (pipeErr) {
             throw new Error(pipeErr.message.split('\n')[0]);
         }

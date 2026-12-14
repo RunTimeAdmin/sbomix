@@ -78,7 +78,8 @@ function cloneRepo(target, opts = {}) {
     // command arguments where it could leak in process lists or error messages.
     const remoteUrl = `https://github.com/${owner}/${repo}.git`;
 
-    const spawnEnv = { ...process.env };
+    // Never wait on a credential prompt: a private or missing repo should fail at once.
+    const spawnEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: 'echo' };
     if (opts.token) {
         const b64 = Buffer.from(`x-access-token:${opts.token}`).toString('base64');
         spawnEnv.GIT_CONFIG_COUNT = '1';
@@ -150,7 +151,8 @@ async function cloneRepoAsync(target, opts = {}) {
     const { owner, repo, ref } = target;
     const remoteUrl = `https://github.com/${owner}/${repo}.git`;
 
-    const spawnEnv = { ...process.env };
+    // Never wait on a credential prompt: a private or missing repo should fail at once.
+    const spawnEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: 'echo' };
     if (opts.token) {
         const b64 = Buffer.from(`x-access-token:${opts.token}`).toString('base64');
         spawnEnv.GIT_CONFIG_COUNT   = '1';
