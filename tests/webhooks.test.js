@@ -13,6 +13,9 @@ process.env.STRIPE_WEBHOOK_SECRET = 'whsec_test';
 const db = require('../src/api/db');
 const { stripe } = require('../src/api/stripe');
 const express = require('../src/api/node_modules/express');
+const emailService = require('../src/api/services/emailService');
+const sentEmails = [];
+emailService.sendEmail = async (msg) => { sentEmails.push(msg); };   // before webhooks destructures it
 const webhooks = require('../src/api/routes/webhooks');
 
 let server, base, queries;
@@ -71,4 +74,25 @@ test('async_payment_succeeded upgrades the plan', async () => {
     await send('checkout.session.async_payment_succeeded', { payment_status: 'paid' });
     assert.strictEqual(planUpdates().length, 1);
     assert.strictEqual(planUpdates()[0].params[5], 'org_1');
+});
+
+test('trial-ending email escapes the org name', async () => {
+    const realQuery = db.query;
+    db.query = async () => ({ rows: [{ name: '<img src=x onerror=alert(1)>', email: 'o@example.com', plan: 'team' }] });
+    try {
+        const body = JSON.stringify({ type: 'customer.subscription.trial_will_end',
+            data: { object: { id: 'sub_1', trial_end: 1_900_000_000 } } });
+        await new Promise((resolve, reject) => {
+            const req = http.request(`${base}/webhooks/stripe`, { method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'stripe-signature': 't=1,v1=x' },
+            }, (res) => { res.resume(); res.on('end', resolve); });
+            req.on('error', reject);
+            req.end(body);
+        });
+    } finally {
+        db.query = realQuery;
+    }
+    assert.strictEqual(sentEmails.length, 1);
+    assert.doesNotMatch(sentEmails[0].html, /<img/);
+    assert.match(sentEmails[0].html, /&lt;img/);
 });

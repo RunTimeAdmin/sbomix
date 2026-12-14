@@ -398,3 +398,39 @@ test('vex: a CI ingest key cannot write or delete VEX statements', async (t) => 
         server.close();
     }
 });
+
+test('download: an app name cannot add parameters to Content-Disposition', async (t) => {
+    if (!dbAvailable) return t.skip('Postgres unavailable');
+    process.env.HMAC_SECRET = process.env.HMAC_SECRET || 'test-secret';
+    const { orgId, apiKey } = await createTestOrg();
+    const { executeIngestTx } = require('../src/api/services/ingestService');
+    const evil = 'x"; filename*=UTF-8\'\'r.html; a="';
+    const client = await db.pool.connect();
+    try {
+        await client.query('BEGIN');
+        await executeIngestTx(client, orgId, evil, {
+            version: '1.0.0', commit: null, branch: null, spdx: null, aibom: null,
+            cyclonedx: { bomFormat: 'CycloneDX', specVersion: '1.6', version: 1, components: [] },
+            stats: { totalComponents: 0, vulnerabilities: 0, critical: 0, qualityScore: 0, ecosystems: [] },
+        });
+        await client.query('COMMIT');
+    } finally {
+        client.release();
+    }
+
+    const express = require('../src/api/node_modules/express');
+    const app = express();
+    app.use(require('../src/api/routes/apps'));
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise((r) => server.once('listening', r));
+    try {
+        const r = await fetch(`http://127.0.0.1:${server.address().port}/api/v1/apps/${encodeURIComponent(evil)}/sbom/download`,
+            { headers: { authorization: `Bearer ${apiKey}` } });
+        assert.strictEqual(r.status, 200);
+        const cd = r.headers.get('content-disposition');
+        // The whole name, quotes escaped, stays inside the one quoted filename value.
+        assert.match(cd, /^attachment; filename="x\\"; filename\*=UTF-8''r\.html; a=\\"-sbom\.cdx\.json"$/);
+    } finally {
+        server.close();
+    }
+});

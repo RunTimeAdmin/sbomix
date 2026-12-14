@@ -143,4 +143,4 @@ async function sendScanCompleteEmail(orgId, appName, stats, commitSha) {
     }
 }
 
-module.exports = { sendEmail, sendVulnAlertIfNew, sendScanCompleteEmail };
+module.exports = { sendEmail, sendVulnAlertIfNew, sendScanCompleteEmail, esc };
