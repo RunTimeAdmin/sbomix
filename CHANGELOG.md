@@ -24,6 +24,7 @@ Changes to the sbomix CLI, the GitHub Action and the self-hosted API.
 - Self-hosted API: `POST /api/v1/resend-key` (the "Recover API key" page) now emails a one-time sign-in link instead of a new `org:admin` key. Sign in and create a key under API keys in the dashboard. Anyone who knew an owner's email could previously add keys to that org's list.
 - Self-hosted API: the link in the sign-up email now opens a page with a **Create account** button, and only the button creates the account. Before, opening the link did, so a mail scanner could use it up before you clicked.
 - Self-hosted API: the Monthly/Annual switch on the pricing page works again. The page's content security policy blocked its inline click handlers, so annual prices never showed.
+- Self-hosted API: the **Print / Save as PDF** button in the dashboard's report window works. The content security policy blocked it, so you could print only from the dialog that opens with the window.
 
 ## 2.0.0 (2026-12-14)
 
