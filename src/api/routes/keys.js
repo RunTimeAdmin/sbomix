@@ -50,11 +50,16 @@ router.post('/api/v1/keys', requireScope('org:admin'), async (req, res) => {
     if (!Array.isArray(scopes) || scopes.length === 0 || !scopes.every(s => VALID_SCOPES.has(s))) {
         return res.status(400).json({ error: 'Invalid scopes', valid: [...VALID_SCOPES] });
     }
+    // Omitted: the default lifetime. null: never expires.
+    const days = req.body.expires_in_days === undefined ? keysRepo.DEFAULT_KEY_DAYS : req.body.expires_in_days;
+    if (days !== null && (!Number.isInteger(days) || days < 1 || days > 730)) {
+        return res.status(400).json({ error: 'expires_in_days must be a whole number from 1 to 730, or null for a key that never expires' });
+    }
 
     try {
         const apiKey  = generateApiKey();
         const keyHash = hashApiKey(apiKey);
-        const key     = await keysRepo.createKey(db, req.org.id, name, keyHash, scopes);
+        const key     = await keysRepo.createKey(db, req.org.id, name, keyHash, scopes, days);
         res.status(201).json({ ...key, api_key: apiKey });
     } catch (err) {
         console.error('[keys/create]', err.message);

@@ -459,6 +459,19 @@ document.getElementById('cve-input').addEventListener('keydown', e => {
 
 // ── Key management ────────────────────────────────────────────────────────────
 
+const KEY_WARN_DAYS = 14;
+
+// "No expiry", "Expired 2026-01-02", or the date, highlighted when it is
+// KEY_WARN_DAYS or fewer away.
+function keyExpiryCell(iso) {
+  if (!iso) return '<td class="c-muted">No expiry</td>';
+  const date = esc(iso.slice(0, 10));
+  const days = Math.ceil((new Date(iso) - Date.now()) / 86400000);
+  if (days <= 0) return `<td class="c-red">Expired ${date}</td>`;
+  if (days <= KEY_WARN_DAYS) return `<td class="c-yellow">${date} (in ${days} day${days === 1 ? '' : 's'})</td>`;
+  return `<td class="c-muted">${date}</td>`;
+}
+
 async function loadKeys() {
   const el = document.getElementById('keys-wrap');
   try {
@@ -471,7 +484,7 @@ async function loadKeys() {
     el.innerHTML = `
       <div class="table-wrap"><table>
         <thead><tr>
-          <th>Name</th><th>Scopes</th><th>Created</th><th>Last used</th><th></th>
+          <th>Name</th><th>Scopes</th><th>Created</th><th>Last used</th><th>Expires</th><th></th>
         </tr></thead>
         <tbody>${keys.map(k => `
           <tr>
@@ -479,6 +492,7 @@ async function loadKeys() {
             <td>${(k.scopes || []).map(s => `<span class="eco">${esc(s)}</span>`).join(' ')}</td>
             <td class="c-muted">${timeAgo(k.created_at)}</td>
             <td class="c-muted">${k.last_used_at ? timeAgo(k.last_used_at) : 'Never'}</td>
+            ${keyExpiryCell(k.expires_at)}
             <td><button class="btn-sm" style="border-color:var(--red);color:var(--red)" data-revoke="${esc(k.id)}">Revoke</button></td>
           </tr>`).join('')}
         </tbody>
@@ -495,6 +509,7 @@ document.getElementById('new-key-btn').addEventListener('click', () => {
   form.style.display = showing ? 'none' : 'block';
   document.getElementById('new-key-result').style.display = 'none';
   document.getElementById('new-key-name').value = '';
+  document.getElementById('new-key-expiry').value = '365';
 });
 document.getElementById('cancel-key-btn').addEventListener('click', () => {
   document.getElementById('new-key-form').style.display = 'none';
@@ -510,6 +525,8 @@ document.getElementById('create-key-btn').addEventListener('click', async () => 
   if (document.getElementById('scope-read').checked)   scopes.push('sbom:read');
   if (document.getElementById('scope-admin').checked)  scopes.push('org:admin');
   if (!scopes.length) { alert('Select at least one scope.'); return; }
+  const expiry = document.getElementById('new-key-expiry').value;
+  const expires_in_days = expiry === 'never' ? null : Number(expiry);
 
   const btn = document.getElementById('create-key-btn');
   btn.disabled = true;
@@ -518,7 +535,7 @@ document.getElementById('create-key-btn').addEventListener('click', async () => 
   try {
     const data = await apiFetch('/api/v1/keys', {
       method: 'POST',
-      body: JSON.stringify({ name, scopes }),
+      body: JSON.stringify({ name, scopes, expires_in_days }),
     });
     document.getElementById('new-key-value').textContent = data.api_key;
     document.getElementById('new-key-result').style.display = 'block';

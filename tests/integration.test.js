@@ -344,7 +344,7 @@ test('agent-trust-report: repo layer round-trips a real ingested SBOM into a wor
 async function authStatus(apiKey) {
     const { requireScope } = require('../src/api/middleware/auth');
     let status = 200;
-    const res = { status(s) { status = s; return this; }, json() { return this; } };
+    const res = { status(s) { status = s; return this; }, json() { return this; }, setHeader() {} };
     await requireScope('org:admin')({ headers: { authorization: `Bearer ${apiKey}` } }, res, () => {});
     return status;
 }
@@ -722,5 +722,88 @@ test('resend-key: emails a sign-in link and creates no API key', async (t) => {
         emailService.sendEmail = realSend;
         server.close();
         delete require.cache[require.resolve('../src/api/routes/registration')];
+    }
+});
+
+// ── API key expiry (S-18) ────────────────────────────────────────────────────
+
+async function keyServer() {
+    const { orgId, apiKey } = await createTestOrg();
+    const { server, base } = await routeServer(require('../src/api/routes/keys'));
+    const call = (path, init = {}, key = apiKey) => fetch(base + path, {
+        ...init, headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+    }).then(async (r) => ({ status: r.status, headers: r.headers, body: await r.json().catch(() => null) }));
+    return { orgId, server, call };
+}
+
+function insertKey(orgId, expiresSql) {
+    const crypto = require('crypto');
+    const key = crypto.randomBytes(32).toString('hex');
+    const hash = crypto.createHmac('sha256', process.env.HMAC_SECRET || 'test-secret').update(key).digest('hex');
+    return db.query(
+        `INSERT INTO api_keys (org_id, name, key_hash, scopes, expires_at) VALUES ($1, 'k', $2, '{org:admin}', ${expiresSql})`,
+        [orgId, hash],
+    ).then(() => ({ key, hash }));
+}
+
+test('key expiry: new keys default to 365 days; 30, null and bad values', async (t) => {
+    if (!dbAvailable) return t.skip('Postgres unavailable');
+    const { server, call } = await keyServer();
+    const days = (iso) => Math.round((new Date(iso) - Date.now()) / 86400000);
+    const create = (extra) => call('/api/v1/keys', { method: 'POST', body: JSON.stringify({ name: 'ci', scopes: ['sbom:ingest'], ...extra }) });
+    try {
+        const dflt = await create({});
+        assert.strictEqual(dflt.status, 201);
+        assert.strictEqual(days(dflt.body.expires_at), 365);
+        assert.strictEqual(days((await create({ expires_in_days: 30 })).body.expires_at), 30);
+        const never = await create({ expires_in_days: null });
+        assert.strictEqual(never.status, 201);
+        assert.strictEqual(never.body.expires_at, null);
+        for (const bad of [0, 731, 2.5, '30', 'never', -1]) {
+            assert.strictEqual((await create({ expires_in_days: bad })).status, 400, String(bad));
+        }
+        const list = await call('/api/v1/keys');
+        const listed = list.body.keys.find((k) => k.id === never.body.id);
+        assert.ok(listed && 'expires_at' in listed && listed.expires_at === null);
+        assert.ok(list.body.keys.some((k) => k.id === dflt.body.id && days(k.expires_at) === 365));
+    } finally {
+        server.close();
+    }
+});
+
+test('key expiry: an expired key is a 401 that names the date, and the old org-key path cannot revive it', async (t) => {
+    if (!dbAvailable) return t.skip('Postgres unavailable');
+    const { orgId, server, call } = await keyServer();
+    try {
+        const { key } = await insertKey(orgId, `'2026-01-02T03:04:05Z'`);
+        const r = await call('/api/v1/me', {}, key);
+        assert.strictEqual(r.status, 401);
+        assert.match(r.body.error, /^API key expired on 2026-01-02/);
+        assert.strictEqual(r.body.expired_at, '2026-01-02T03:04:05Z');
+
+        // Same hash stored as the org's legacy key: still refused.
+        const legacy = await insertKey(orgId, `NOW() - INTERVAL '1 day'`);
+        await db.query('UPDATE organizations SET api_key = $1 WHERE id = $2', [legacy.hash, orgId]);
+        const r2 = await call('/api/v1/me', {}, legacy.key);
+        assert.strictEqual(r2.status, 401);
+        assert.match(r2.body.error, /^API key expired/);
+    } finally {
+        server.close();
+    }
+});
+
+test('key expiry: responses carry SBOMix-Key-Expires, "never" for keys without a date', async (t) => {
+    if (!dbAvailable) return t.skip('Postgres unavailable');
+    const { orgId, server, call } = await keyServer();
+    try {
+        const soon = await insertKey(orgId, `'2099-05-06T07:08:09.5Z'`);
+        const r = await call('/api/v1/me', {}, soon.key);
+        assert.strictEqual(r.status, 200);
+        assert.strictEqual(r.headers.get('sbomix-key-expires'), '2099-05-06T07:08:09Z');
+
+        const forever = await insertKey(orgId, 'NULL');
+        assert.strictEqual((await call('/api/v1/me', {}, forever.key)).headers.get('sbomix-key-expires'), 'never');
+    } finally {
+        server.close();
     }
 });

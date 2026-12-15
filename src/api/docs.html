@@ -100,7 +100,7 @@ Results upload via \`POST /api/v1/ingest\` — the same endpoint the hosted scan
   servers: [{ url: "https://api.sbomix.com", description: "Production" }],
   components: {
     securitySchemes: {
-      bearerAuth: { type: "http", scheme: "bearer", description: "API key from /register or dashboard Keys tab" }
+      bearerAuth: { type: "http", scheme: "bearer", description: "API key from /register or dashboard Keys tab. Responses to a key-authenticated request carry `SBOMix-Key-Expires`: the key's expiry (ISO 8601, UTC) or `never`. An expired key gets 401 with `error` naming the date and `expired_at`." }
     },
     schemas: {
       App: {
@@ -152,7 +152,8 @@ Results upload via \`POST /api/v1/ingest\` — the same endpoint the hosted scan
           name:         { type: "string" },
           scopes:       { type: "array", items: { type: "string" } },
           created_at:   { type: "string", format: "date-time" },
-          last_used_at: { type: "string", format: "date-time", nullable: true }
+          last_used_at: { type: "string", format: "date-time", nullable: true },
+          expires_at:   { type: "string", format: "date-time", nullable: true, description: "null: the key never expires" }
         }
       },
       Error: {
@@ -516,7 +517,8 @@ Results upload via \`POST /api/v1/ingest\` — the same endpoint the hosted scan
             type: "object", required: ["name","scopes"],
             properties: {
               name:   { type: "string", example: "ci-pipeline" },
-              scopes: { type: "array", items: { type: "string", enum: ["sbom:ingest","sbom:read","org:admin"] }, example: ["sbom:ingest"] }
+              scopes: { type: "array", items: { type: "string", enum: ["sbom:ingest","sbom:read","org:admin"] }, example: ["sbom:ingest"] },
+              expires_in_days: { type: "integer", minimum: 1, maximum: 730, nullable: true, default: 365, description: "Key lifetime in days. Omit for 365; null for a key that never expires." }
             }
           }}}
         },
