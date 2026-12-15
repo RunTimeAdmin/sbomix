@@ -76,9 +76,9 @@ input:focus{border-color:#58a6ff}
 a{color:#58a6ff;text-decoration:none}</style></head>
 <body><div class="card">
 <h1>Recover API Key</h1>
-<p>Enter your registered email and we'll send a new API key.</p>
+<p>Enter your registered email. We'll send a sign-in link; create a new key in the dashboard.</p>
 <input type="email" id="email" placeholder="you@example.com" autocomplete="email">
-<button class="btn" id="btn">Send key</button>
+<button class="btn" id="btn">Send sign-in link</button>
 <div class="msg" id="msg"></div>
 <p style="margin-top:24px;font-size:13px"><a href="/register">Create a new account</a> &nbsp;·&nbsp; <a href="/dashboard">Dashboard</a></p>
 </div>
@@ -96,7 +96,7 @@ document.getElementById('btn').addEventListener('click', async () => {
     if (r.ok) { msg.className = 'msg ok'; msg.textContent = j.message; }
     else { msg.className = 'msg err'; msg.textContent = j.error || 'Request failed.'; }
   } catch { msg.className = 'msg err'; msg.textContent = 'Network error — please try again.'; }
-  btn.disabled = false; btn.textContent = 'Send key';
+  btn.disabled = false; btn.textContent = 'Send sign-in link';
 });
 </script></body></html>`);
 });

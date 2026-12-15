@@ -682,3 +682,45 @@ test('registration: the verification token is stored as an HMAC, and the emailed
         await db.query('DELETE FROM email_verifications WHERE email = $1', [email]);
     }
 });
+
+// ── Key recovery (S-17) ──────────────────────────────────────────────────────
+
+test('resend-key: emails a sign-in link and creates no API key', async (t) => {
+    if (!dbAvailable) return t.skip('Postgres unavailable');
+    const emailService = require('../src/api/services/emailService');
+    const { peekLoginToken } = require('../src/api/services/sessionService');
+    const realSend = emailService.sendEmail;
+    const sent = [];
+    emailService.sendEmail = async (m) => { sent.push(m); };
+    // registration.js copies sendEmail when it loads, and an earlier test may
+    // have loaded it with its own stub, so load a fresh copy.
+    delete require.cache[require.resolve('../src/api/routes/registration')];
+    const { server, base } = await routeServer(require('../src/api/routes/registration'));
+    const { orgId } = await createTestOrg();
+    const { rows: [{ email }] } = await db.query('SELECT email FROM organizations WHERE id = $1', [orgId]);
+    const keyCount = async () =>
+        (await db.query('SELECT COUNT(*)::int AS n FROM api_keys WHERE org_id = $1', [orgId])).rows[0].n;
+    const resend = (e) => fetch(`${base}/api/v1/resend-key`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: e }),
+    }).then(async (r) => ({ status: r.status, body: await r.json() }));
+    try {
+        const before = await keyCount();
+        const r = await resend(email);
+        assert.strictEqual(r.status, 200);
+        assert.strictEqual(await keyCount(), before, 'no key is created');
+
+        assert.strictEqual(sent.length, 1);
+        assert.doesNotMatch(sent[0].html, /[0-9a-f]{64}/, 'no API key in the email');
+        const token = sent[0].html.match(/\/auth\?token=([0-9a-f]{40})/)[1];
+        assert.ok(await peekLoginToken(token), 'the emailed link is a working sign-in link');
+
+        const unknown = await resend(`nobody-${orgId}@sbomix.test`);
+        assert.strictEqual(unknown.status, 200);
+        assert.strictEqual(unknown.body.message, r.body.message, 'same answer for an unknown email');
+        assert.strictEqual(sent.length, 1, 'nothing sent for an unknown email');
+    } finally {
+        emailService.sendEmail = realSend;
+        server.close();
+        delete require.cache[require.resolve('../src/api/routes/registration')];
+    }
+});
