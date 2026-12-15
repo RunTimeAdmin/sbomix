@@ -23,6 +23,7 @@ Changes to the sbomix CLI, the GitHub Action and the self-hosted API.
 - Self-hosted API: email verification tokens are stored as an HMAC, like API keys and login tokens, so a copy of the database no longer holds working sign-up links. Run `deploy/migrate_009_hash_verification_tokens.sql` with the upgrade. It removes pending sign-ups (link sent, not yet clicked); those people get "Link expired" and register again.
 - Self-hosted API: `POST /api/v1/resend-key` (the "Recover API key" page) now emails a one-time sign-in link instead of a new `org:admin` key. Sign in and create a key under API keys in the dashboard. Anyone who knew an owner's email could previously add keys to that org's list.
 - Self-hosted API: the link in the sign-up email now opens a page with a **Create account** button, and only the button creates the account. Before, opening the link did, so a mail scanner could use it up before you clicked.
+- Self-hosted API: the Monthly/Annual switch on the pricing page works again. The page's content security policy blocked its inline click handlers, so annual prices never showed.
 
 ## 2.0.0 (2026-12-14)
 
