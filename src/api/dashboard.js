@@ -703,6 +703,8 @@ function printReport() {
   const win = window.open('', '_blank');
   win.document.write(html);
   win.document.close();
+  // The window inherits this page's CSP, which blocks the button's inline onclick.
+  win.document.querySelector('.print-btn').onclick = () => win.print();
   win.addEventListener('load', () => win.print());
 }
 
