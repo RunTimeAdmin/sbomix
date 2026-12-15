@@ -39,7 +39,9 @@
   /* ── Billing toggle ── */
   .toggle-wrap { display: inline-flex; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 4px; gap: 2px; margin-bottom: 52px; }
   .toggle-btn { padding: 7px 22px; border-radius: 7px; border: none; cursor: pointer; font-size: 14px; font-weight: 600; background: none; color: var(--muted); transition: all .15s; }
+  .toggle-btn span { color: var(--accent); font-size: 11px; font-weight: 600; }
   .toggle-btn.active { background: var(--accent); color: #000; }
+  .toggle-btn.active span { color: inherit; }
 
   /* ── Cards ── */
   .cards { display: grid; grid-template-columns: repeat(5, 1fr); gap: 14px; max-width: 1280px; margin: 0 auto; padding: 0 24px 80px; }
@@ -146,8 +148,8 @@
   <h1>Fast SBOM generation and CVE exposure tracking<br>for teams that ship software.</h1>
   <p>Start free. No credit card required. Upgrade when your supply-chain risk demands it.</p>
   <div class="toggle-wrap">
-    <button class="toggle-btn active" id="btn-monthly" onclick="setBilling('monthly')">Monthly</button>
-    <button class="toggle-btn" id="btn-annual" onclick="setBilling('annual')">Annual &nbsp;<span style="color:var(--accent);font-size:11px;font-weight:600">2 months free</span></button>
+    <button class="toggle-btn active" id="btn-monthly">Monthly</button>
+    <button class="toggle-btn" id="btn-annual">Annual &nbsp;<span>2 months free</span></button>
   </div>
 </div>
 
@@ -398,6 +400,9 @@ function setBilling(mode) {
   document.querySelectorAll('.save-monthly').forEach(el   => el.style.display = annual ? 'none' : '');
   document.querySelectorAll('.save-annual').forEach(el    => el.style.display = annual ? '' : 'none');
 }
+
+document.getElementById('btn-monthly').addEventListener('click', () => setBilling('monthly'));
+document.getElementById('btn-annual').addEventListener('click',  () => setBilling('annual'));
 
 document.querySelectorAll('.faq-q').forEach(btn => {
   btn.addEventListener('click', () => {
