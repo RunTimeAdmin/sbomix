@@ -16,6 +16,7 @@ const db      = require('../db');
 const { sendEmail }                         = require('../services/emailService');
 const { hashApiKey, generateApiKey }        = require('../middleware/auth');
 const { registerLimiter, resendKeyLimiter } = require('../middleware/rateLimits');
+const { confirmCookie, confirmMatches } = require('../services/confirmCookie');
 const orgsRepo = require('../repositories/orgsRepo');
 const keysRepo = require('../repositories/keysRepo');
 
@@ -24,43 +25,92 @@ const router = express.Router();
 // Links in emails must point at this deployment, not the hosted service.
 const APP_URL = process.env.APP_URL || 'https://api.sbomix.com';
 
-router.get('/verify', async (req, res) => {
-    const { token } = req.query;
+const CONFIRM_COOKIE = 'sbomix_verify';
 
-    const page = (title, body) =>
-        `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${title} — SBOMix</title>` +
-        `<style>*{box-sizing:border-box}body{background:#0d1117;color:#e6edf3;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:20px}` +
-        `.card{background:#161b22;border:1px solid #30363d;border-radius:12px;padding:40px;max-width:560px;width:100%}` +
-        `h1{font-size:22px;margin:0 0 12px}p{color:#8b949e;margin:0 0 16px}` +
-        `.key{background:#0d1117;border:1px solid #30363d;border-radius:6px;padding:14px;font-family:monospace;font-size:13px;word-break:break-all;color:#3fb950;margin-bottom:6px;cursor:pointer;user-select:all}` +
-        `.btn{display:inline-block;background:#238636;color:#fff;padding:10px 20px;border-radius:6px;text-decoration:none;font-weight:600;font-size:14px}` +
-        `.warn{font-size:12px;color:#f0883e}a{color:#58a6ff}</style></head>` +
-        `<body><div class="card">${body}</div></body></html>`;
+const page = (title, body) =>
+    `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} | SBOMix</title>` +
+    `<style>*{box-sizing:border-box}body{background:#0d1117;color:#e6edf3;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:20px}` +
+    `.card{background:#161b22;border:1px solid #30363d;border-radius:12px;padding:40px;max-width:560px;width:100%}` +
+    `h1{font-size:22px;margin:0 0 12px}p{color:#8b949e;margin:0 0 16px}` +
+    `.key{background:#0d1117;border:1px solid #30363d;border-radius:6px;padding:14px;font-family:monospace;font-size:13px;word-break:break-all;color:#3fb950;margin-bottom:6px;cursor:pointer;user-select:all}` +
+    `.btn{display:inline-block;background:#238636;color:#fff;padding:10px 20px;border-radius:6px;text-decoration:none;font-weight:600;font-size:14px}` +
+    `button.btn{border:0;cursor:pointer}button.btn:focus-visible{outline:2px solid #58a6ff;outline-offset:2px}` +
+    `.warn{font-size:12px;color:#f0883e}a{color:#58a6ff}</style></head>` +
+    `<body><div class="card">${body}</div></body></html>`;
 
+// Shared by both /verify routes: the pending sign-up for this token, or null
+// once a page saying why not has been sent.
+async function findPending(res, token) {
+    // These pages hold the token or a new API key.
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Cache-Control', 'no-store');
     if (typeof token !== 'string' || !/^[0-9a-f]{64}$/.test(token)) {
-        return res.status(400).send(page('Invalid link', '<h1>Invalid link</h1><p>This verification link is missing or malformed.</p>'));
+        res.status(400).send(page('Invalid link', '<h1>Invalid link</h1><p>This verification link is missing or malformed.</p>'));
+        return null;
     }
     // Stored as an HMAC (same as API keys and login tokens), so a database
     // leak does not hand out working links.
     const tokenHash = hashApiKey(token);
+    const verification = await orgsRepo.findEmailVerification(db, tokenHash);
+    if (!verification) {
+        res.status(410).send(page('Link expired',
+            '<h1>Link expired</h1><p>This verification link has expired or already been used.</p>' +
+            '<p><a href="/register">Register again →</a></p>'));
+        return null;
+    }
+    if (await orgsRepo.findByEmail(db, verification.email)) {
+        res.send(page('Already verified',
+            '<h1>Already verified</h1><p>This email was already verified. Check your inbox for your API key, or ' +
+            '<a href="/recover">request a new key</a>.</p><br><a href="/dashboard" class="btn">Go to dashboard</a>'));
+        return null;
+    }
+    return { ...verification, tokenHash };
+}
 
+function verifyFailed(res, err) {
+    console.error('[verify]', err.message);
+    res.status(500).send(page('Error',
+        '<h1>Something went wrong</h1><p>Please try registering again.</p><a href="/register">← Register</a>'));
+}
+
+// GET /verify?token=... shows a confirm page and changes nothing. Mail scanners
+// open links, and used to use this one up before its owner clicked it.
+router.get('/verify', async (req, res) => {
+    const { token } = req.query;
     try {
-        const verification = await orgsRepo.findEmailVerification(db, tokenHash);
-        if (!verification) {
-            return res.status(410).send(page('Link expired',
-                '<h1>Link expired</h1><p>This verification link has expired or already been used.</p>' +
-                '<p><a href="/register">Register again →</a></p>'));
-        }
+        const pending = await findPending(res, token);
+        if (!pending) return;
 
-        const { email, org_name } = verification;
+        const nonce = crypto.randomBytes(16).toString('hex');
+        res.setHeader('Set-Cookie', confirmCookie(CONFIRM_COOKIE, '/verify', nonce, 15 * 60));
+        // replaceState takes the token out of the address bar and history. The
+        // button is disabled on submit because a second post finds the link used.
+        res.send(page('Confirm your email',
+            `<h1>Confirm your email</h1>` +
+            `<p>This creates the <strong style="color:#e6edf3">${esc(pending.org_name)}</strong> account for <strong style="color:#e6edf3">${esc(pending.email)}</strong> and shows your API key.</p>` +
+            `<p>Continue only if you signed up for SBOMix. If someone sent you this link, close this page.</p>` +
+            `<form method="post" action="/verify" id="confirm">` +
+            `<input type="hidden" name="token" value="${token}">` +
+            `<input type="hidden" name="confirm" value="${nonce}">` +
+            `<button type="submit" class="btn">Create account</button></form>` +
+            `<script>history.replaceState(null,"","/verify");document.getElementById("confirm").addEventListener("submit",function(){this.querySelector("button").disabled=true});</script>`
+        ));
+    } catch (err) {
+        verifyFailed(res, err);
+    }
+});
 
-        const existing = await orgsRepo.findByEmail(db, email);
-        if (existing) {
-            await orgsRepo.deleteEmailVerification(db, tokenHash);
-            return res.send(page('Already verified',
-                '<h1>Already verified</h1><p>This email was already verified. Check your inbox for your API key, or ' +
-                '<a href="/recover">request a new key</a>.</p><br><a href="/dashboard" class="btn">Go to dashboard</a>'));
+// POST /verify is the confirm page's button: create the org and sign in.
+router.post('/verify', express.urlencoded({ extended: false, limit: '1kb' }), async (req, res) => {
+    try {
+        if (!confirmMatches(req, CONFIRM_COOKIE)) {
+            return res.status(400).send(page('Not confirmed',
+                '<h1>Not confirmed</h1><p>This page was open too long, or your browser blocked its cookie. ' +
+                'Open the link in your email again; it still works.</p>'));
         }
+        const pending = await findPending(res, req.body.token);
+        if (!pending) return;
+        const { email, org_name, tokenHash } = pending;
 
         const apiKey  = generateApiKey();
         const keyHash = hashApiKey(apiKey);
@@ -75,7 +125,7 @@ router.get('/verify', async (req, res) => {
         // createSession runs after the transaction commits: dashboard_sessions has a
         // FK to organizations, so the org must be visible to the connection pool first.
         const sessionToken = await createSession(orgId);
-        res.setHeader('Set-Cookie', sessionCookieHeader(sessionToken));
+        res.setHeader('Set-Cookie', [sessionCookieHeader(sessionToken), confirmCookie(CONFIRM_COOKIE, '/verify', '', 0)]);
 
         await sendEmail({
             to: email,
@@ -109,9 +159,7 @@ npx sbomix owner/repo
             `<script>document.getElementById('key').addEventListener('click',function(){navigator.clipboard.writeText(this.textContent).then(()=>{this.style.borderColor='#3fb950';setTimeout(()=>this.style.borderColor='',1500)})});<\/script>`
         ));
     } catch (err) {
-        console.error('[verify]', err.message);
-        return res.status(500).send(page('Error',
-            '<h1>Something went wrong</h1><p>Please try registering again.</p><a href="/register">← Register</a>'));
+        verifyFailed(res, err);
     }
 });
 
@@ -148,7 +196,7 @@ router.post('/api/v1/register', registerLimiter, async (req, res) => {
             html: `
 <!DOCTYPE html><html><body style="background:#0d1117;color:#e6edf3;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;padding:40px;max-width:560px;margin:0 auto">
 <h1 style="font-size:22px;font-weight:700;margin-bottom:6px">Verify your <span style="color:#3fb950">SBOMix</span> email</h1>
-<p style="color:#8b949e;margin-bottom:28px">One click to activate <strong style="color:#e6edf3">${esc(cleanOrgName)}</strong>. This link expires in 24 hours.</p>
+<p style="color:#8b949e;margin-bottom:28px">Open this link to activate <strong style="color:#e6edf3">${esc(cleanOrgName)}</strong>. This link expires in 24 hours.</p>
 <a href="${verifyUrl}" style="display:inline-block;background:#238636;color:#fff;padding:12px 24px;border-radius:6px;text-decoration:none;font-weight:600;font-size:15px;margin-bottom:28px">Verify email &amp; get API key</a>
 <p style="color:#8b949e;font-size:12px;margin-bottom:4px">Or copy this URL into your browser:</p>
 <div style="background:#161b22;border:1px solid #30363d;border-radius:6px;padding:12px;font-family:monospace;font-size:11px;word-break:break-all;color:#58a6ff">${verifyUrl}</div>
