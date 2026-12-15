@@ -6,10 +6,11 @@ const db      = require('../db');
 const { sendEmail, esc } = require('../services/emailService');
 const { loginLimiter, authLimiter } = require('../middleware/rateLimits');
 const {
-    parseCookie, createLoginToken, peekLoginToken, validateLoginToken,
+    createLoginToken, peekLoginToken, validateLoginToken,
     createSession, deleteSession,
     sessionCookieHeader, clearCookieHeader,
 } = require('../services/sessionService');
+const { confirmCookie, confirmMatches } = require('../services/confirmCookie');
 
 const router = express.Router();
 
@@ -56,15 +57,8 @@ router.post('/api/v1/login', loginLimiter, async (req, res) => {
 // A magic link only shows a confirm page; signing in needs the click (S-10).
 // Otherwise anyone could send a victim their own link and sign them into the
 // sender's org, where the CI keys the victim then creates would report.
-// The page sets a SameSite=Strict cookie and repeats its value in the form. A
-// form posted from another site does not carry that cookie, so it cannot sign
-// anyone in.
+// services/confirmCookie.js stops another site from posting the form.
 const CONFIRM_COOKIE = 'sbomix_login';
-
-function confirmCookie(value, maxAge) {
-    const secure = process.env.NODE_ENV !== 'development' ? '; Secure' : '';
-    return `${CONFIRM_COOKIE}=${value}; HttpOnly; SameSite=Strict; Path=/auth; Max-Age=${maxAge}${secure}`;
-}
 
 function validToken(token) {
     return typeof token === 'string' && /^[0-9a-f]{40}$/.test(token);
@@ -79,7 +73,7 @@ router.get('/auth', authLimiter, async (req, res) => {
         if (!found) return res.redirect('/login?error=expired');
 
         const nonce = crypto.randomBytes(16).toString('hex');
-        res.setHeader('Set-Cookie', confirmCookie(nonce, 15 * 60));
+        res.setHeader('Set-Cookie', confirmCookie(CONFIRM_COOKIE, '/auth', nonce, 15 * 60));
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
         res.setHeader('Referrer-Policy', 'no-referrer');
         res.setHeader('Cache-Control', 'no-store');
@@ -114,11 +108,8 @@ button:focus-visible{outline:2px solid #58a6ff;outline-offset:2px}
 
 // POST /auth — the confirm page's button: use the token, start the session
 router.post('/auth', authLimiter, express.urlencoded({ extended: false, limit: '1kb' }), async (req, res) => {
-    const { token, confirm } = req.body || {};
-    const cookie = parseCookie(req.headers.cookie, CONFIRM_COOKIE);
-    if (!validToken(token) || typeof confirm !== 'string' || !cookie
-        || confirm.length !== cookie.length
-        || !crypto.timingSafeEqual(Buffer.from(confirm), Buffer.from(cookie))) {
+    const { token } = req.body || {};
+    if (!validToken(token) || !confirmMatches(req, CONFIRM_COOKIE)) {
         return res.redirect(303, '/login?error=invalid');
     }
     try {
@@ -126,7 +117,7 @@ router.post('/auth', authLimiter, express.urlencoded({ extended: false, limit: '
         if (!orgId) return res.redirect(303, '/login?error=expired');
 
         const sessionToken = await createSession(orgId);
-        res.setHeader('Set-Cookie', [sessionCookieHeader(sessionToken), confirmCookie('', 0)]);
+        res.setHeader('Set-Cookie', [sessionCookieHeader(sessionToken), confirmCookie(CONFIRM_COOKIE, '/auth', '', 0)]);
         res.redirect(303, '/dashboard');
     } catch (err) {
         console.error('[session/auth]', err.message);

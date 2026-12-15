@@ -668,11 +668,22 @@ test('registration: the verification token is stored as an HMAC, and the emailed
         const fromDb = await fetch(`${base}/verify?token=${row.token}`);
         assert.strictEqual(fromDb.status, 410, 'the stored value is not a working link');
 
-        const ok = await fetch(`${base}/verify?token=${token}`);
+        // Opening the link creates nothing; the button on the page does.
+        const orgCount = async () =>
+            (await db.query('SELECT COUNT(*)::int AS n FROM organizations WHERE email = $1', [email])).rows[0].n;
+        const opened = await fetch(`${base}/verify?token=${token}`);
+        assert.strictEqual(opened.status, 200);
+        const nonce = ((await opened.text()).match(/name="confirm" value="([0-9a-f]{32})"/) || [])[1];
+        assert.strictEqual(await orgCount(), 0, 'opening the link creates no org');
+
+        const ok = await fetch(`${base}/verify`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: `sbomix_verify=${nonce}` },
+            body: new URLSearchParams({ token, confirm: nonce }).toString(),
+        });
         assert.strictEqual(ok.status, 200);
         assert.match(await ok.text(), /Email verified/);
-        const { rows: [org] } = await db.query('SELECT COUNT(*)::int AS n FROM organizations WHERE email = $1', [email]);
-        assert.strictEqual(org.n, 1);
+        assert.strictEqual(await orgCount(), 1);
 
         assert.strictEqual((await fetch(`${base}/verify?token=${token}`)).status, 410, 'one use only');
         assert.strictEqual((await fetch(`${base}/verify?token=not-hex`)).status, 400);

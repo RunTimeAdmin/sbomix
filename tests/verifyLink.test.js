@@ -1,0 +1,123 @@
+'use strict';
+
+// Opening a sign-up link only shows a confirm page; the account is created by
+// the button on it. Mail scanners open links, and used to use them up.
+// The repositories, db and mailer are stubbed, so no database is needed.
+
+const { test, before, after, beforeEach } = require('node:test');
+const assert = require('node:assert');
+
+process.env.HMAC_SECRET = process.env.HMAC_SECRET || 'test-secret';
+
+const db           = require('../src/api/db');
+const orgsRepo     = require('../src/api/repositories/orgsRepo');
+const keysRepo     = require('../src/api/repositories/keysRepo');
+const emailService = require('../src/api/services/emailService');
+
+const TOKEN = 'a'.repeat(64);
+let server, base, pending, registered, calls;
+
+// Set before app.js loads the route, which copies sendEmail.
+emailService.sendEmail = async () => { calls.push('email'); };
+db.query = async (sql) => {
+    if (/INSERT INTO dashboard_sessions/.test(sql)) calls.push('session');
+    return { rows: [] };
+};
+db.tx = async (fn) => fn({});
+orgsRepo.findEmailVerification   = async () => (pending ? { email: 'a@example.com', org_name: 'Acme <script>x</script>' } : null);
+orgsRepo.findByEmail             = async () => (registered ? { id: 'org_1' } : null);
+orgsRepo.createOrg               = async () => { calls.push('org'); return { id: 'org_1' }; };
+orgsRepo.deleteEmailVerification = async () => { calls.push('delete'); pending = false; };
+keysRepo.createKey               = async () => { calls.push('key'); };
+
+const app = require('../src/api/app');
+
+before(async () => {
+    server = app.listen(0, '127.0.0.1');
+    await new Promise((r) => server.once('listening', r));
+    base = `http://127.0.0.1:${server.address().port}`;
+});
+
+after(async () => {
+    server.close();
+    await db.pool.end().catch(() => {});
+});
+
+beforeEach(() => { pending = true; registered = false; calls = []; });
+
+async function openLink() {
+    const r = await fetch(`${base}/verify?token=${TOKEN}`);
+    const html = await r.text();
+    return {
+        r, html,
+        cookie: r.headers.get('set-cookie') || '',
+        nonce: (html.match(/name="confirm" value="([0-9a-f]{32})"/) || [])[1],
+    };
+}
+
+function confirm(fields, cookie) {
+    return fetch(`${base}/verify`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded', ...(cookie ? { cookie } : {}) },
+        body: new URLSearchParams(fields).toString(),
+    });
+}
+
+test('opening the sign-up link, even twice, creates nothing and leaves it usable', async () => {
+    await openLink();
+    const { r, html, cookie, nonce } = await openLink();
+    assert.deepStrictEqual(calls, [], 'no org, key, session, email or delete');
+    assert.strictEqual(r.status, 200);
+    assert.match(html, /<form method="post" action="\/verify"/);
+    assert.match(html, /Acme &lt;script&gt;x&lt;\/script&gt;/, 'org name escaped');
+    assert.match(html, /a@example\.com/);
+    assert.ok(nonce, 'form carries the confirm value');
+    assert.match(cookie, new RegExp(`^sbomix_verify=${nonce}; HttpOnly; SameSite=Strict; Path=/verify; Max-Age=900; Secure$`));
+    assert.strictEqual(r.headers.get('cache-control'), 'no-store');
+    assert.strictEqual(r.headers.get('referrer-policy'), 'no-referrer');
+});
+
+test('a post without the confirm cookie, or with the wrong value, creates nothing', async () => {
+    const { nonce } = await openLink();
+    for (const [fields, cookie] of [
+        [{ token: TOKEN, confirm: nonce }, null],
+        [{ token: TOKEN, confirm: 'b'.repeat(32) }, `sbomix_verify=${nonce}`],
+        [{ token: TOKEN }, `sbomix_verify=${nonce}`],
+        [{ token: TOKEN, confirm: nonce }, `sbomix_login=${nonce}`],
+    ]) {
+        const r = await confirm(fields, cookie);
+        assert.strictEqual(r.status, 400);
+        assert.doesNotMatch(r.headers.get('set-cookie') || '', /sbomix_session/);
+    }
+    assert.deepStrictEqual(calls, []);
+    assert.ok(pending, 'the link still works');
+});
+
+test('the button creates the org, shows the key and signs in, once', async () => {
+    const { nonce } = await openLink();
+    const r = await confirm({ token: TOKEN, confirm: nonce }, `sbomix_verify=${nonce}`);
+    assert.strictEqual(r.status, 200);
+    assert.match(await r.text(), /id="key"[^>]*>[0-9a-f]{64}</);
+    assert.strictEqual(r.headers.get('cache-control'), 'no-store');
+    assert.deepStrictEqual(calls, ['org', 'key', 'delete', 'session', 'email']);
+    const cookies = r.headers.getSetCookie();
+    assert.ok(cookies.some((c) => /^sbomix_session=[0-9a-f]{64}; HttpOnly; Secure; SameSite=Strict/.test(c)));
+    assert.ok(cookies.some((c) => /^sbomix_verify=; .*Max-Age=0/.test(c)));
+
+    const again = await confirm({ token: TOKEN, confirm: nonce }, `sbomix_verify=${nonce}`);
+    assert.strictEqual(again.status, 410, 'one use only');
+});
+
+test('a link for an email that already has an account creates nothing', async () => {
+    registered = true;
+    const { r, html } = await openLink();
+    assert.strictEqual(r.status, 200);
+    assert.match(html, /Already verified/);
+    assert.deepStrictEqual(calls, []);
+});
+
+test('an expired link is a 410 and a malformed one a 400', async () => {
+    pending = false;
+    assert.strictEqual((await openLink()).r.status, 410);
+    assert.strictEqual((await fetch(`${base}/verify?token=nope`)).status, 400);
+});
