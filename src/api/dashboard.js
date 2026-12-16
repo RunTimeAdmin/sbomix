@@ -933,6 +933,7 @@ const PLAN_LABELS = {
 // price IDs injected from the server at page load (see loadBilling)
 let PRICES = {};
 let currentBillingCycle = 'monthly';
+let stripeTrialUsed = false;   // checkout gives one 14-day trial per org (routes/billing.js)
 
 async function loadBilling() {
   try {
@@ -981,13 +982,13 @@ function renderBilling(data) {
   const upgradeBtn = document.getElementById('billing-upgrade-btn');
   const manageBtn  = document.getElementById('billing-manage-btn');
 
-  if (plan === 'free' || plan === 'starter' || status === 'canceled') {
-    upgradeBtn.style.display = '';
-    manageBtn.style.display  = 'none';
-  } else if (data.has_payment_method) {
-    upgradeBtn.style.display = 'none';
-    manageBtn.style.display  = '';
-  }
+  // Checkout always starts a new subscription, so an org that has one gets
+  // Manage billing (where it can cancel) and never a second checkout.
+  const subscribed = !!status && status !== 'canceled';
+  stripeTrialUsed  = !!data.has_payment_method;
+  upgradeBtn.style.display = !subscribed && ['free', 'trial', 'starter'].includes(plan) ? '' : 'none';
+  manageBtn.style.display  = data.has_payment_method ? '' : 'none';
+  document.getElementById('billing-cancel-note').style.display = subscribed && data.has_payment_method ? '' : 'none';
 }
 
 function setBillingCycle(cycle) {
@@ -1002,21 +1003,34 @@ function setBillingCycle(cycle) {
 }
 
 const PLAN_CARD_META = [
-  { plan: 'starter',  label: 'Hosted',  monthly: '$49/mo', annual: '$490/yr', save: '' },
-  { plan: 'team',     label: 'Team',     monthly: '$99/mo', annual: '$990/yr', save: 'Most popular' },
-  { plan: 'business', label: 'Business', monthly: '$299/mo',annual: '$2,990/yr',save: '' },
+  { plan: 'starter',  label: 'Hosted',   monthly: '$49',  annual: '$490',   save: '' },
+  { plan: 'team',     label: 'Team',     monthly: '$99',  annual: '$990',   save: 'Most popular' },
+  { plan: 'business', label: 'Business', monthly: '$299', annual: '$2,990', save: '' },
 ];
+
+// The renewal terms have to sit next to the button and be agreed to before
+// checkout (California Business and Professions Code 17602).
+function renewalTerms(price, cycle, trialUsed) {
+  const period = cycle === 'annual' ? 'year' : 'month';
+  const charge = trialUsed ? `${price} per ${period} plus any tax, starting today` : `Free for 14 days, then ${price} per ${period} plus any tax`;
+  return `${charge}. Renews automatically every ${period} until you cancel. Cancel any time under Manage billing.`;
+}
 
 function renderPlanCards() {
   const container = document.getElementById('plan-cards');
   container.innerHTML = PLAN_CARD_META.map(p => {
     const priceId = PRICES[`${p.plan}_${currentBillingCycle}`];
     const price   = currentBillingCycle === 'annual' ? p.annual : p.monthly;
-    return `<div style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:14px">
+    const suffix  = currentBillingCycle === 'annual' ? '/yr' : '/mo';
+    return `<div style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:14px;display:flex;flex-direction:column">
       <div style="font-weight:700;font-size:13px;margin-bottom:2px">${p.label}${p.save ? ` <span style="color:var(--accent);font-size:10px;font-weight:600">${p.save}</span>` : ''}</div>
-      <div style="font-size:18px;font-weight:800;margin-bottom:10px">${price}</div>
-      <button class="btn-sm plan-select-btn" data-price-id="${priceId || ''}" style="width:100%;border-color:var(--accent);color:var(--accent)">
-        Select
+      <div style="font-size:18px;font-weight:800;margin-bottom:10px">${price}${suffix}</div>
+      <p style="font-size:13px;line-height:1.5;color:var(--text);margin-bottom:10px;flex:1">${renewalTerms(price, currentBillingCycle, stripeTrialUsed)}</p>
+      <label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;line-height:1.5;margin-bottom:10px;cursor:pointer">
+        <input type="checkbox" class="plan-consent" style="margin-top:3px;flex-shrink:0"> I agree to the automatic renewal of ${p.label}
+      </label>
+      <button class="btn-sm plan-select-btn" data-price-id="${priceId || ''}" disabled style="width:100%;border-color:var(--accent);color:var(--accent)">
+        Choose ${p.label}
       </button>
     </div>`;
   }).join('');
@@ -1046,6 +1060,11 @@ async function startCheckout(priceId) {
 
 document.getElementById('cycle-monthly').addEventListener('click', () => setBillingCycle('monthly'));
 document.getElementById('cycle-annual').addEventListener('click',  () => setBillingCycle('annual'));
+
+document.getElementById('plan-cards').addEventListener('change', (e) => {
+  if (!e.target.matches('.plan-consent')) return;
+  e.target.closest('label').nextElementSibling.disabled = !e.target.checked;
+});
 
 document.getElementById('plan-cards').addEventListener('click', (e) => {
   const btn = e.target.closest('.plan-select-btn');

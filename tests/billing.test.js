@@ -72,3 +72,16 @@ test('an org that has checked out before gets no second trial', async () => {
     assert.strictEqual(sub.trial_period_days, undefined);
     assert.strictEqual(sub.metadata.org_id, 'org_1');
 });
+
+test('an org with a subscription cannot start a second one', async () => {
+    org = { email: 'o@example.com', stripe_customer_id: 'cus_1', stripe_subscription_id: 'sub_1' };
+    sessions = [];
+    const r = await fetch(`${base}/api/v1/billing/checkout`, {
+        method: 'POST',
+        headers: { authorization: 'Bearer test-key', 'content-type': 'application/json' },
+        body: JSON.stringify({ priceId: 'price_team_test' }),
+    });
+    assert.strictEqual(r.status, 409);
+    assert.match((await r.json()).error, /already have a subscription/);
+    assert.strictEqual(sessions.length, 0);
+});
