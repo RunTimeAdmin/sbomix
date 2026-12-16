@@ -25,6 +25,11 @@ Changes to the sbomix CLI, the GitHub Action and the self-hosted API.
 - Self-hosted API: the link in the sign-up email now opens a page with a **Create account** button, and only the button creates the account. Before, opening the link did, so a mail scanner could use it up before you clicked.
 - Self-hosted API: the Monthly/Annual switch on the pricing page works again. The page's content security policy blocked its inline click handlers, so annual prices never showed.
 - Self-hosted API: the **Print / Save as PDF** button in the dashboard's report window works. The content security policy blocked it, so you could print only from the dialog that opens with the window.
+- Self-hosted API: the plan picker states the price, the trial and the automatic renewal next to each button, and checkout needs you to agree to them.
+- Self-hosted API: orgs on the Hosted plan now see **Manage billing**, where they can cancel. The dashboard hid it from them.
+- Self-hosted API: the trial-ending email states the price, the automatic renewal and how to cancel.
+- Self-hosted API: orgs still on the sign-up trial now see **Upgrade plan**.
+- Self-hosted API: an org that already has a subscription can no longer check out again (409). A second checkout added a second subscription and left the first one charging.
 
 ## 2.0.0 (2026-12-14)
 

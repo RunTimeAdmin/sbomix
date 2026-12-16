@@ -100,6 +100,10 @@ router.post('/webhooks/stripe', express.raw({ type: 'application/json' }), async
                 const endsAt = sub.trial_end
                     ? new Date(sub.trial_end * 1000).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })
                     : 'in 3 days';
+                const price  = sub.items?.data?.[0]?.price;
+                const charge = price?.unit_amount && price.recurring
+                    ? `$${(price.unit_amount / 100).toLocaleString('en-US')} per ${price.recurring.interval} plus any tax`
+                    : 'the price of your plan';
                 await sendEmail({
                     to: email,
                     subject: 'Your SBOMix trial ends in 3 days',
@@ -108,7 +112,7 @@ router.post('/webhooks/stripe', express.raw({ type: 'application/json' }), async
 <h1 style="font-size:22px;font-weight:700;margin-bottom:6px">Your <span style="color:#3fb950">SBOMix</span> trial ends ${endsAt}</h1>
 <p style="color:#8b949e;margin-bottom:24px">Hi <strong style="color:#e6edf3">${esc(name)}</strong> — your ${plan || 'trial'} plan trial is wrapping up. Keep your central dashboard, CVE blast-radius search, and SBOM history by confirming your plan.</p>
 <a href="${APP_URL}/dashboard" style="display:inline-block;background:#238636;color:#fff;padding:12px 24px;border-radius:6px;text-decoration:none;font-weight:600;font-size:15px;margin-bottom:24px">Manage billing &rarr;</a>
-<p style="color:#8b949e;font-size:13px">No action needed if your card is on file — your subscription continues automatically. Questions? Just reply to this email.</p>
+<p style="color:#8b949e;font-size:13px">If you do nothing, your card is charged ${charge} when the trial ends, and your plan renews automatically until you cancel. To cancel, open Manage billing before the trial ends. Questions? Just reply to this email.</p>
 </body></html>`,
                 });
                 console.log(`[stripe] trial_will_end sub=${sub.id} org=${name} ends=${endsAt}`);

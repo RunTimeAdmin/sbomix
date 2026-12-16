@@ -292,6 +292,7 @@
             </div>
             <div id="billing-plan-desc" style="color:var(--muted);font-size:12px">Generate SBOMs · 1 app · 7-day history</div>
             <div id="billing-period" style="color:var(--muted);font-size:12px;margin-top:3px"></div>
+            <div id="billing-cancel-note" style="display:none;font-size:13px;margin-top:8px">To cancel, change your card or see invoices, open Manage billing. To switch plans, email <a href="mailto:support@sbomix.com" style="color:var(--blue)">support@sbomix.com</a>.</div>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;flex-shrink:0">
             <button class="btn-sm" id="billing-upgrade-btn" style="border-color:var(--accent);color:var(--accent);display:none">Upgrade plan</button>
@@ -306,7 +307,7 @@
             <button class="btn-sm active" id="cycle-monthly" style="border-color:var(--accent);color:var(--accent)">Monthly</button>
             <button class="btn-sm" id="cycle-annual" style="color:var(--muted)">Annual <span style="color:var(--accent);font-size:10px">2 months free</span></button>
           </div>
-          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px" id="plan-cards"></div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px" id="plan-cards"></div>
           <div id="plan-picker-error" style="display:none;color:var(--red);font-size:12px;margin-top:10px"></div>
         </div>
       </div>

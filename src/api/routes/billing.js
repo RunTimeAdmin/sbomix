@@ -57,10 +57,14 @@ router.post('/api/v1/billing/checkout', requireScope('org:admin'), async (req, r
 
     try {
         const { rows } = await db.query(
-            `SELECT email, stripe_customer_id FROM organizations WHERE id = $1`,
+            `SELECT email, stripe_customer_id, stripe_subscription_id FROM organizations WHERE id = $1`,
             [req.org.id]
         );
         const org    = rows[0];
+        // Checkout would add a second subscription and leave the first one charging.
+        if (org.stripe_subscription_id) {
+            return res.status(409).json({ error: 'You already have a subscription. Open Manage billing to cancel it, or email support@sbomix.com to switch plans.' });
+        }
         const appUrl = process.env.APP_URL || 'https://api.sbomix.com';
 
         const session = await stripe.checkout.sessions.create({
