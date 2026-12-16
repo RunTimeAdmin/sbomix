@@ -7,6 +7,23 @@ const { stripe, priceIdToPlan, PLAN_LIMITS, resolveEffectivePlan } = require('..
 
 const router = express.Router();
 
+// Dollars per period, as the dashboard shows them.
+const PRICES = {
+    starter:  { month: '$49',  year: '$490' },
+    team:     { month: '$99',  year: '$990' },
+    business: { month: '$299', year: '$2,990' },
+};
+
+// The terms the dashboard puts next to the checkout button (renewalTerms in
+// dashboard.js; tests/dashboardBilling.test.js keeps the two the same).
+function renewalTerms(priceId, trialUsed) {
+    const plan   = priceIdToPlan(priceId);
+    const period = priceId === process.env[`STRIPE_PRICE_${plan.toUpperCase()}_ANNUAL`] ? 'year' : 'month';
+    const price  = PRICES[plan][period];
+    const charge = trialUsed ? `${price} per ${period} plus any tax, starting today` : `Free for 14 days, then ${price} per ${period} plus any tax`;
+    return `${charge}. Renews automatically every ${period} until you cancel. Cancel any time under Manage billing.`;
+}
+
 router.get('/api/v1/billing', requireScope('org:admin'), async (req, res) => {
     try {
         const { rows } = await db.query(
@@ -65,6 +82,10 @@ router.post('/api/v1/billing/checkout', requireScope('org:admin'), async (req, r
         if (org.stripe_subscription_id) {
             return res.status(409).json({ error: 'You already have a subscription. Open Manage billing to cancel it, or email support@sbomix.com to switch plans.' });
         }
+        const terms = renewalTerms(priceId, !!org.stripe_customer_id);
+        if (req.body.agreed_terms !== terms) {
+            return res.status(400).json({ error: 'Agree to the automatic renewal terms first. If you did, reload the page and try again: the terms have changed.' });
+        }
         const appUrl = process.env.APP_URL || 'https://api.sbomix.com';
 
         const session = await stripe.checkout.sessions.create({
@@ -78,7 +99,8 @@ router.post('/api/v1/billing/checkout', requireScope('org:admin'), async (req, r
                 // has a customer id, and cancelling and re-subscribing must not
                 // start another free 14 days.
                 ...(org.stripe_customer_id ? {} : { trial_period_days: 14 }),
-                metadata: { org_id: req.org.id },
+                // Proof of consent to the automatic renewal, kept on the subscription.
+                metadata: { org_id: req.org.id, renewal_terms: terms, renewal_agreed_at: new Date().toISOString() },
             },
             metadata:    { org_id: req.org.id },
             success_url: `${appUrl}/dashboard?upgraded=1`,
@@ -121,3 +143,4 @@ router.post('/api/v1/billing/portal', requireScope('org:admin'), async (req, res
 });
 
 module.exports = router;
+module.exports.renewalTerms = renewalTerms;

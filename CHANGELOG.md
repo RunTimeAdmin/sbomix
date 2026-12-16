@@ -30,6 +30,7 @@ Changes to the sbomix CLI, the GitHub Action and the self-hosted API.
 - Self-hosted API: the trial-ending email states the price, the automatic renewal and how to cancel.
 - Self-hosted API: orgs still on the sign-up trial now see **Upgrade plan**.
 - Self-hosted API: an org that already has a subscription can no longer check out again (409). A second checkout added a second subscription and left the first one charging.
+- Self-hosted API: checkout keeps proof of that agreement. The exact terms and the time go in the Stripe subscription's metadata (`renewal_terms`, `renewal_agreed_at`). `POST /api/v1/billing/checkout` now needs the terms as `agreed_terms` and answers 400 without them.
 
 ## 2.0.0 (2026-12-14)
 

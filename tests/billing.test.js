@@ -17,6 +17,8 @@ const billing = require('../src/api/routes/billing');
 
 let server, base, org, sessions;
 
+const terms = () => billing.renewalTerms('price_team_test', !!org.stripe_customer_id);
+
 before(async () => {
     db.query = async (sql) => {
         if (/FROM api_keys k/.test(sql)) return { rows: [{ org_id: 'org_1', scopes: ['org:admin'], org_name: 'o' }] };
@@ -54,7 +56,7 @@ async function checkout() {
     const r = await fetch(`${base}/api/v1/billing/checkout`, {
         method: 'POST',
         headers: { authorization: 'Bearer test-key', 'content-type': 'application/json' },
-        body: JSON.stringify({ priceId: 'price_team_test' }),
+        body: JSON.stringify({ priceId: 'price_team_test', agreed_terms: terms() }),
     });
     assert.strictEqual(r.status, 200);
     assert.strictEqual(sessions.length, 1);
@@ -71,6 +73,29 @@ test('an org that has checked out before gets no second trial', async () => {
     const sub = await checkout();
     assert.strictEqual(sub.trial_period_days, undefined);
     assert.strictEqual(sub.metadata.org_id, 'org_1');
+});
+
+test('the terms agreed to and the time are kept on the subscription', async () => {
+    org = { email: 'o@example.com', stripe_customer_id: 'cus_returning' };
+    const { metadata } = await checkout();
+    assert.strictEqual(metadata.renewal_terms, '$99 per month plus any tax, starting today. Renews automatically every month until you cancel. Cancel any time under Manage billing.');
+    assert.ok(Math.abs(Date.now() - Date.parse(metadata.renewal_agreed_at)) < 60_000);
+});
+
+test('no checkout without agreeing to the terms that apply', async () => {
+    org = { email: 'o@example.com', stripe_customer_id: 'cus_returning' };
+    const trialTerms = billing.renewalTerms('price_team_test', false);   // not this org's: its trial is used
+    for (const agreed_terms of [undefined, '', true, trialTerms]) {
+        sessions = [];
+        const r = await fetch(`${base}/api/v1/billing/checkout`, {
+            method: 'POST',
+            headers: { authorization: 'Bearer test-key', 'content-type': 'application/json' },
+            body: JSON.stringify({ priceId: 'price_team_test', agreed_terms }),
+        });
+        assert.strictEqual(r.status, 400, String(agreed_terms));
+        assert.match((await r.json()).error, /Agree to the automatic renewal terms/);
+        assert.strictEqual(sessions.length, 0);
+    }
 });
 
 test('an org with a subscription cannot start a second one', async () => {
