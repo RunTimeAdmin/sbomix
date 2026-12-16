@@ -44,6 +44,26 @@ test('orgs without a subscription can upgrade, including those on the sign-up tr
     assert.deepStrictEqual(buttons({ plan: 'free', status: 'canceled', has_payment_method: true }), { upgrade: true, manage: true });
 });
 
+// Checkout refuses any other text, so a wording or price change needs both files.
+test('the terms on every plan card are the ones the server checks', () => {
+    process.env.HMAC_SECRET = process.env.HMAC_SECRET || 'test-secret';
+    const { renewalTerms } = require('../src/api/routes/billing');
+    for (const cycle of ['monthly', 'annual']) {
+        for (const trialUsed of [false, true]) {
+            const { els, renderBilling, setBillingCycle } = load();
+            renderBilling({ plan: 'free', status: null, has_payment_method: trialUsed });
+            setBillingCycle(cycle);
+            const shown = [...els['plan-cards'].innerHTML.matchAll(/<p class="plan-terms"[^>]*>([^<]*)<\/p>/g)].map((m) => m[1]);
+            const checked = ['STARTER', 'TEAM', 'BUSINESS'].map((plan) => {
+                const name = `STRIPE_PRICE_${plan}_${cycle.toUpperCase()}`;
+                process.env[name] = name;
+                return renewalTerms(name, trialUsed);
+            });
+            assert.deepStrictEqual(shown, checked);
+        }
+    }
+});
+
 test('each plan card states the renewal terms and needs consent before its button works', () => {
     const { els, renderBilling, setBillingCycle } = load();
     renderBilling({ plan: 'trial', status: null, has_payment_method: false });

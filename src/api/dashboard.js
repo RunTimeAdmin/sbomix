@@ -1025,7 +1025,7 @@ function renderPlanCards() {
     return `<div style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:14px;display:flex;flex-direction:column">
       <div style="font-weight:700;font-size:13px;margin-bottom:2px">${p.label}${p.save ? ` <span style="color:var(--accent);font-size:10px;font-weight:600">${p.save}</span>` : ''}</div>
       <div style="font-size:18px;font-weight:800;margin-bottom:10px">${price}${suffix}</div>
-      <p style="font-size:13px;line-height:1.5;color:var(--text);margin-bottom:10px;flex:1">${renewalTerms(price, currentBillingCycle, stripeTrialUsed)}</p>
+      <p class="plan-terms" style="font-size:13px;line-height:1.5;color:var(--text);margin-bottom:10px;flex:1">${renewalTerms(price, currentBillingCycle, stripeTrialUsed)}</p>
       <label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;line-height:1.5;margin-bottom:10px;cursor:pointer">
         <input type="checkbox" class="plan-consent" style="margin-top:3px;flex-shrink:0"> I agree to the automatic renewal of ${p.label}
       </label>
@@ -1036,7 +1036,7 @@ function renderPlanCards() {
   }).join('');
 }
 
-async function startCheckout(priceId) {
+async function startCheckout(priceId, agreedTerms) {
   const errEl = document.getElementById('plan-picker-error');
   errEl.style.display = 'none';
 
@@ -1049,7 +1049,7 @@ async function startCheckout(priceId) {
   try {
     const data = await apiFetch('/api/v1/billing/checkout', {
       method: 'POST',
-      body: JSON.stringify({ priceId }),
+      body: JSON.stringify({ priceId, agreed_terms: agreedTerms }),
     });
     window.location.href = data.url;
   } catch (err) {
@@ -1068,7 +1068,7 @@ document.getElementById('plan-cards').addEventListener('change', (e) => {
 
 document.getElementById('plan-cards').addEventListener('click', (e) => {
   const btn = e.target.closest('.plan-select-btn');
-  if (btn) startCheckout(btn.dataset.priceId);
+  if (btn) startCheckout(btn.dataset.priceId, btn.parentElement.querySelector('.plan-terms').textContent);
 });
 
 document.getElementById('billing-upgrade-btn').addEventListener('click', () => {
