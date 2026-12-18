@@ -3,7 +3,7 @@
 
   <h1>SBOMix</h1>
 
-  <p><strong>Generate CycloneDX, SPDX, and AI-BOM from any project in one command.</strong></p>
+  <p><strong>CycloneDX and SPDX straight from your lockfiles, plus a list of the MCP servers your AI agents can call.</strong></p>
 
   [![npm](https://img.shields.io/npm/v/sbomix?color=00c851&logo=npm&logoColor=white)](https://www.npmjs.com/package/sbomix)
   [![CI](https://github.com/RunTimeAdmin/sbomix/actions/workflows/ci.yml/badge.svg)](https://github.com/RunTimeAdmin/sbomix/actions/workflows/ci.yml)
@@ -13,19 +13,54 @@
   [![SPDX 2.3](https://img.shields.io/badge/SPDX-2.3-blue)](https://spdx.dev)
 </div>
 
-```bash
-# Scan the project you're in — needs only Node, works anywhere:
-npx sbomix .
+sbomix reads the dependency graph your package manager already resolved instead of walking the filesystem. On
+`nestjs/nest` it wrote CycloneDX 1.6 and SPDX 2.3 in 463 ms. Syft took 27.7 s and Trivy 86.6 s on the same checkout.
+Both ran in Docker, which adds 3 to 5 s of startup ([benchmark notes](#benchmark-results)).
 
-# …or any public GitHub repo without cloning it first (needs git installed):
-npx sbomix npm/cli
+Unlike Syft and Trivy, the same run reads your agent configs (`.cursor/mcp.json`, `.vscode/mcp.json`,
+`claude_desktop_config.json`, `.claude/settings.json` and others) and lists every MCP server with what it can reach.
+Given this `.cursor/mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "filesystem": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "/"] },
+    "github": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-github@2025.4.8"],
+      "env": { "GITHUB_PERSONAL_ACCESS_TOKEN": "${GITHUB_TOKEN}" }
+    }
+  }
+}
 ```
 
-> **Lockfile-first, by design.** Point sbomix at a library that ships no lockfile (e.g. `npx sbomix expressjs/express`) and it says `No supported lock files found` rather than guess at an incomplete dependency tree. Accurate SBOMs come from lockfiles — that's the whole thesis, not a bug.
+`npx sbomix . --ai-bom` prints this (trimmed):
 
-Produces **CycloneDX 1.6**, **SPDX 2.3**, and **AI-BOM** in under 500ms. No Docker. No agents. No config files.
+```
+    • filesystem  ·  stdio  ·  no auth  ·  ⚠ broad-filesystem, unpinned-source
+        from .cursor/mcp.json
+    • github  ·  stdio  ·  auth required
+        from .cursor/mcp.json
 
-**Install nothing** — `npx` always runs the latest. Prefer a persistent CLI? `npm install -g sbomix` (needs Node 22.12+).
+  Least Agency Score: 65/100  (higher = tighter agent authority)
+  AI supply-chain threats: 2  (0 critical, 1 high)
+    [HIGH] AI-009 Excessive agency (broad tool authority)  ·  mcp:filesystem
+    [MEDIUM] AI-010 Unpinned MCP server source  ·  mcp:filesystem
+```
+
+Both servers also land in `bom.cyclonedx.json` as components (`mcp:filesystem` at version `unpinned`), so the SBOM
+you already hand to auditors records them. The full AI-BOM goes to `aibom.json`.
+
+The rest is what you expect from an SBOM tool, with no config file: lockfiles for npm, pnpm, Yarn, Python, Rust, Go,
+Java, .NET, Ruby, PHP, Swift and Dart, OSV vulnerability lookup, license policy checks, `sbomix diff` between two
+releases, a Dockerfile audit and a GitHub Action (`RunTimeAdmin/sbomix@v2`).
+
+```bash
+npx sbomix .          # the project you're in (needs Node 22.12+)
+npx sbomix npm/cli    # any public GitHub repo, no clone needed (needs git)
+```
+
+> **Lockfile-first, by design.** Point sbomix at a library that ships no lockfile (e.g. `npx sbomix expressjs/express`) and it says `No supported lock files found` rather than guess at an incomplete dependency tree. Accurate SBOMs come from lockfiles. That's the whole thesis, not a bug.
 
 <div align="center">
   <img src="https://raw.githubusercontent.com/RunTimeAdmin/sbomix/main/assets/sbomix-demo.gif" alt="sbomix: from npm install to CycloneDX, SPDX, and AI-BOM in seconds" width="900" />
