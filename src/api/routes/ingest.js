@@ -68,6 +68,10 @@ router.post('/api/v1/ingest', ingestLimiter, requireScope('sbom:ingest'), async 
             leastAgencyScore: ai.leastAgencyScore,
         });
 
+        // shortcut: OSV/KEV enrichment and the alert email run in this process after
+        // the 201; a restart in the middle drops them for this SBOM, with no retry (the
+        // scan worker does the same). Upgrade to a job the worker picks up from the
+        // database once SBOM volume means a lost enrichment could go unnoticed.
         if (!cyclonedx.vulnerabilities?.length && purlToCompId.size > 0) {
             osvEnrichAsync(req.org.id, cyclonedx.components.filter(c => c.purl), purlToCompId, sbomId)
                 .then(() => {

@@ -4,6 +4,9 @@
 // which has no Stripe key, can enforce limits without building a Stripe client.
 
 // seats is 1 everywhere: an org is a single sign-in until multi-user orgs ship.
+// shortcut: retentionDays shows on the pricing page as History, but nothing deletes
+// old SBOMs yet. Upgrade with a daily cleanup of SBOMs past retentionDays (keeping
+// each app's latest) before free-tier storage starts to cost anything.
 const PLAN_LIMITS = {
     free:       { apps: 1,        scansPerMonth: 50,       seats: 1,        retentionDays: 7   },
     trial:      { apps: 10,       scansPerMonth: 500,      seats: 1,        retentionDays: 30  },

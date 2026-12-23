@@ -2,6 +2,16 @@
 
 Changes to the sbomix CLI, the GitHub Action and the self-hosted API.
 
+## Unreleased
+
+### Changed
+
+- Pricing page: the PR gate is described as it works. The GitHub Action's `fail-on-critical: true` fails the check on any known critical vulnerability in the scan (not only ones a pull request adds), on every plan and without an account. Team no longer lists it as a Team feature. The plan-limit answer now says what happens: uploads and hosted scans stop with an upgrade message at the app or monthly SBOM limit, and nothing is deleted. The free-tools answer no longer mentions team features.
+
+### Fixed
+
+- Self-hosted API: the API docs page loads Swagger UI 5.36.0 by exact version with Subresource Integrity hashes. It used to load whatever `swagger-ui-dist@5` resolved to, unchecked, on the same origin as the dashboard.
+
 ## 2.1.0 (2026-12-23)
 
 ### Changed
