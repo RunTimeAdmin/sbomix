@@ -53,6 +53,7 @@ async function runJob(job) {
                 vulns:     false,
                 licenses:  false,
                 recursive: true,
+                resolveMaven: false,   // never run build tools inside an untrusted clone
             }, startedAt + TIMEOUT_MS - Date.now());
         } catch (pipeErr) {
             throw new Error(pipeErr.message.split('\n')[0]);

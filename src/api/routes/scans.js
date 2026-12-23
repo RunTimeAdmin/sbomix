@@ -5,7 +5,7 @@ const db      = require('../db');
 const { requireScope }         = require('../middleware/auth');
 const { scanLimiter }          = require('../middleware/rateLimits');
 const { enqueueScanJob, countActiveScansForOrg } = require('../services/scanQueue');
-const { parseGitHubTarget }    = require('../../github');
+const { parseGitHubTarget, assertSafeRef } = require('../../github');
 const scanJobsRepo             = require('../repositories/scanJobsRepo');
 const orgsRepo                 = require('../repositories/orgsRepo');
 const { PLAN_LIMITS, resolveEffectivePlan } = require('../plans');
@@ -29,6 +29,9 @@ router.post('/api/v1/scan', scanLimiter, requireScope('sbom:ingest'), async (req
 
     if (!parseGitHubTarget(cleanRepo)) {
         return res.status(400).json({ error: 'Invalid repo format. Use owner/repo or owner/repo@branch.' });
+    }
+    try { assertSafeRef(cleanRef); assertSafeRef(parseGitHubTarget(cleanRepo).ref); } catch {
+        return res.status(400).json({ error: 'ref is not a valid git branch or tag name' });
     }
     if (token !== undefined) {
         return res.status(501).json({ error: 'Private repository scanning is not supported via the hosted API. Use the sbomix CLI locally instead.' });

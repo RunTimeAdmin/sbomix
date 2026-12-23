@@ -13,10 +13,15 @@ const PARSER = new XMLParser({ ignoreAttributes: false, isArray: (name) => name 
  *
  * Strategy:
  *  1. Always parse pom.xml for declared (direct) dependencies.
- *  2. If `mvn` is available, run `mvn dependency:list` for full transitive graph.
- *  3. If mvn is not available, warn and return direct deps only.
+ *  2. Only when opts.resolveMaven is true, run `mvn dependency:list` for the
+ *     full transitive graph. Maven executes code from the project it runs in
+ *     (.mvn/jvm.config, extensions, plugins), so this must never happen on a
+ *     scan by default: the project may be an untrusted clone.
+ *
+ * @param {string} filePath
+ * @param {{ resolveMaven?: boolean }} [opts]
  */
-function parsePomXml(filePath) {
+function parsePomXml(filePath, opts = {}) {
     const xml  = fs.readFileSync(filePath, 'utf8');
     const doc  = PARSER.parse(xml);
     const proj = doc.project || {};
@@ -26,18 +31,23 @@ function parsePomXml(filePath) {
 
     const directDeps = parseDeclaredDeps(proj, props);
 
-    // Attempt full transitive resolution via mvn if available
-    const projectDir = path.dirname(filePath);
-    const mvnResult  = tryMvnDependencyList(projectDir);
-
-    if (mvnResult) {
-        return mergeMvnOutput(mvnResult, directDeps);
+    if (opts.resolveMaven === true) {
+        const mvnResult = tryMvnDependencyList(path.dirname(filePath));
+        if (mvnResult) return mergeMvnOutput(mvnResult, directDeps);
+        if (directDeps.length > 0) {
+            process.stderr.write(
+                `[sbomix] maven: mvn not found or failed, returning ${directDeps.length} ` +
+                `declared deps only.\n`
+            );
+        }
+        return directDeps;
     }
 
     if (directDeps.length > 0) {
         process.stderr.write(
-            `[sbomix] maven: mvn not found — returning ${directDeps.length} direct ` +
-            `deps only. Install Maven for full transitive resolution.\n`
+            `[sbomix] maven: returning ${directDeps.length} declared deps. Pass ` +
+            `--resolve-maven for the full transitive graph (runs Maven inside the ` +
+            `project, so only use it on code you trust).\n`
         );
     }
 

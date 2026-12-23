@@ -31,9 +31,10 @@ function assertUnderCap(filePath) {
  * Parse a single detected lock file.
  * Throws if the file (or go.sum next to go.mod) is over MAX_LOCKFILE_BYTES.
  * @param {{ type: string, path: string }} lockFile
+ * @param {{ resolveMaven?: boolean }} [opts]
  * @returns {Array<object>} components
  */
-function parseLockFile(lockFile) {
+function parseLockFile(lockFile, opts = {}) {
     assertUnderCap(lockFile.path);
     if (lockFile.type === 'go-modules') assertUnderCap(path.join(path.dirname(lockFile.path), 'go.sum'));
     switch (lockFile.type) {
@@ -45,7 +46,7 @@ function parseLockFile(lockFile) {
         case 'requirements':return parseRequirementsTxt(lockFile.path);
         case 'cargo-lock':  return parseCargoLock(lockFile.path);
         case 'go-modules':  return parseGoModules(path.dirname(lockFile.path));
-        case 'maven-pom':   return parsePomXml(lockFile.path);
+        case 'maven-pom':   return parsePomXml(lockFile.path, { resolveMaven: opts.resolveMaven === true });
         case 'gradle-lock': return parseGradleLock(lockFile.path);
         case 'nuget-lock':    return parsePackagesLock(lockFile.path);
         case 'gemfile-lock':  return parseGemfileLock(lockFile.path);

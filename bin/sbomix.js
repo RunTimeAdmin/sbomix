@@ -168,6 +168,7 @@ program
     .option('--no-licenses',            'Skip deps.dev license enrichment')
     .option('--no-recursive',           'Do not recurse into subdirectories')
     .option('--no-docker',              'Skip Dockerfile audit')
+    .option('--resolve-maven',          'Run mvn dependency:list for the full Maven graph. Runs Maven inside the scanned project: only use it on code you trust')
     .option('--format <fmt>',           'Output format: both|cyclonedx|spdx',      'both')
     .option('--aibom-format <fmt>',     'AI-BOM format: json|yaml',                'json')
     .option('--profile <name>',         'Report profile: crypto-agent (adds signing-surface + MCP tool-surface report)')
@@ -241,6 +242,7 @@ async function runScan(source, opts) {
                 licenses:    opts.licenses,
                 recursive:   opts.recursive,
                 docker:      opts.docker,
+                resolveMaven: opts.resolveMaven === true,
                 format:      opts.format,
                 promptSnippets: opts.promptSnippets,
                 sourceLabel: source,   // what the user typed — used in the "no lock files" message
@@ -490,6 +492,7 @@ program.addCommand(
         .option('-o, --out <dir>', 'Output directory', '.')
         .option('--token <token>', 'GitHub token for private repos (or set $GITHUB_TOKEN)')
         .option('--no-vulns',      'Skip OSV vulnerability enrichment')
+        .option('--resolve-maven',  'Run mvn dependency:list for the full Maven graph (runs Maven inside the project: trusted code only)')
         .action((source, opts) => runScan(source, { ...opts, cra: true }))
 );
 
@@ -501,6 +504,7 @@ program.addCommand(
         .option('-o, --out <dir>', 'Output directory', '.')
         .option('--token <token>', 'GitHub token for private repos (or set $GITHUB_TOKEN)')
         .option('--no-vulns',      'Skip OSV vulnerability enrichment')
+        .option('--resolve-maven',  'Run mvn dependency:list for the full Maven graph (runs Maven inside the project: trusted code only)')
         .action((source, opts) => runScan(source, { ...opts, aiBom: true }))
 );
 

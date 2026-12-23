@@ -31,3 +31,9 @@ updates:
       actions:
         patterns: ["*"]
         update-types: ["minor", "patch"]
+
+  # semgrep, pinned in .github/semgrep/requirements.txt for the CI scan
+  - package-ecosystem: "pip"
+    directory: "/.github/semgrep"
+    schedule:
+      interval: "weekly"

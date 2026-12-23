@@ -64,6 +64,30 @@ function isGitHubTarget(str) {
     return parseGitHubTarget(str) !== null;
 }
 
+// We clone repositories we do not control. Check symlinks out as plain files so
+// no reader (lockfiles, MCP configs, prompts, Dockerfiles) can be pointed
+// outside the tree, and refuse the file transport (local paths, file:// submodules).
+const CLONE_HARDENING = ['-c', 'core.symlinks=false', '-c', 'protocol.file.allow=never'];
+
+// A ref reaches git as an argument: it must not look like an option and must be
+// a name git would accept for a branch or tag.
+function assertSafeRef(ref) {
+    if (ref === undefined || ref === null || ref === '') return;   // no ref: default branch
+    if (typeof ref !== 'string' || !ref || ref.length > 250 || ref.startsWith('-')
+        || ref.includes('..') || ref.includes('@{') || /[\x00-\x20\x7f~^:?*\[\\]/.test(ref)) {
+        throw new Error(`Invalid git ref: ${JSON.stringify(String(ref).slice(0, 80))}`);
+    }
+}
+
+function buildCloneArgs(remoteUrl, ref, tmpDir, { noTags = false } = {}) {
+    assertSafeRef(ref);
+    const args = [...CLONE_HARDENING, 'clone', '--depth=1', '--single-branch'];
+    if (noTags) args.push('--no-tags');
+    if (ref) args.push('--branch', ref);
+    args.push('--', remoteUrl, tmpDir);
+    return args;
+}
+
 /**
  * Shallow-clone a GitHub repo to a temp directory.
  * Returns { dir, cleanup } — call cleanup() when done.
@@ -73,6 +97,7 @@ function isGitHubTarget(str) {
  */
 function cloneRepo(target, opts = {}) {
     const { owner, repo, ref } = target;
+    assertSafeRef(ref);   // before the temp dir exists
 
     // Token is passed via GIT_CONFIG env vars — never embedded in the URL or
     // command arguments where it could leak in process lists or error messages.
@@ -89,9 +114,7 @@ function cloneRepo(target, opts = {}) {
 
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), `sbomix-${repo}-`));
 
-    const args = ['clone', '--depth=1', '--single-branch'];
-    if (ref) args.push('--branch', ref);
-    args.push(remoteUrl, tmpDir);
+    const args = buildCloneArgs(remoteUrl, ref, tmpDir);
 
     if (!opts.quiet) {
         process.stdout.write(`  Cloning ${owner}/${repo}${ref ? `@${ref}` : ''} …\n`);
@@ -149,6 +172,7 @@ function cloneRepo(target, opts = {}) {
  */
 async function cloneRepoAsync(target, opts = {}) {
     const { owner, repo, ref } = target;
+    assertSafeRef(ref);   // before the temp dir exists
     const remoteUrl = `https://github.com/${owner}/${repo}.git`;
 
     // Never wait on a credential prompt: a private or missing repo should fail at once.
@@ -161,9 +185,7 @@ async function cloneRepoAsync(target, opts = {}) {
     }
 
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), `sbomix-${repo}-`));
-    const args   = ['clone', '--depth=1', '--single-branch', '--no-tags'];
-    if (ref) args.push('--branch', ref);
-    args.push(remoteUrl, tmpDir);
+    const args   = buildCloneArgs(remoteUrl, ref, tmpDir, { noTags: true });
 
     try {
         await execFileAsync('git', args, { env: spawnEnv, timeout: 90_000, signal: opts.signal });
@@ -199,4 +221,4 @@ async function cloneRepoAsync(target, opts = {}) {
     return { dir: tmpDir, commitSha, cleanup };
 }
 
-module.exports = { parseGitHubTarget, isGitHubTarget, cloneRepo, cloneRepoAsync };
+module.exports = { parseGitHubTarget, isGitHubTarget, cloneRepo, cloneRepoAsync, buildCloneArgs, assertSafeRef };
