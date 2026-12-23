@@ -925,8 +925,8 @@ document.getElementById('scan-repo').addEventListener('keydown', e => {
 const PLAN_LABELS = {
   free:     { name: 'Free',     desc: 'Generate SBOMs · 1 app · 7-day history' },
   starter:  { name: 'Hosted',  desc: 'Track your apps · 10 apps · 30-day history' },
-  team:     { name: 'Team',     desc: 'Protect every PR · 50 apps · 5 seats · 180-day history' },
-  business: { name: 'Business', desc: 'Manage org exposure · 250 apps · 20 seats · 1-year history' },
+  team:     { name: 'Team',     desc: 'Protect every PR · 50 apps · 180-day history' },
+  business: { name: 'Business', desc: 'Manage org exposure · 250 apps · 1-year history' },
   enterprise:{ name:'Enterprise',desc:'Governed supply-chain risk at scale' },
 };
 

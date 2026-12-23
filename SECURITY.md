@@ -16,7 +16,7 @@ before disclosing publicly.
 ## Supported versions
 
 Security fixes are provided for the latest published release of the `sbomix` npm
-package and the `RunTimeAdmin/sbomix@v1` GitHub Action.
+package and the `RunTimeAdmin/sbomix@v2` GitHub Action.
 
 ## Scope
 
