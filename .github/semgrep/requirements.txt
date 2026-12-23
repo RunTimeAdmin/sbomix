@@ -1,0 +1,3 @@
+# CI's static analysis. Pinned so a semgrep release cannot change CI on its own;
+# Dependabot (pip ecosystem, .github/dependabot.yml) proposes updates weekly.
+semgrep==1.190.0

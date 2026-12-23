@@ -15,10 +15,11 @@ jobs:
     name: Generate & ingest SBOM
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: SBOMix
-        uses: RunTimeAdmin/sbomix@v2
+        # The action at this commit: no mutable tag, and it tests what is being shipped.
+        uses: ./
         with:
           format: both
           output-dir: sbom
