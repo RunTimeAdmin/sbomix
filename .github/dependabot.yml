@@ -37,3 +37,9 @@ updates:
     directory: "/.github/semgrep"
     schedule:
       interval: "weekly"
+
+  # API image base (Dockerfile), pinned by digest so it moves only through a PR
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
