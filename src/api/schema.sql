@@ -261,3 +261,12 @@ CREATE TABLE dashboard_sessions (
 );
 CREATE INDEX idx_sessions_hash ON dashboard_sessions(token_hash);
 CREATE INDEX idx_sessions_org  ON dashboard_sessions(org_id);
+
+-- ── Stripe webhook events already handled ────────────────────────────────────
+-- Stripe delivers each event at least once. The webhook claims event_id inside
+-- the transaction that applies the event, so a redelivery is skipped.
+CREATE TABLE stripe_events (
+    event_id     TEXT        PRIMARY KEY,
+    event_type   TEXT        NOT NULL,
+    processed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);

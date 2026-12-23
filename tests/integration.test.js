@@ -211,6 +211,165 @@ test('ingest: stores AI-BOM as JSONB object, not string', async (t) => {
     }
 });
 
+test('ingest: repeated purls and repeated advisories are stored once instead of failing', async (t) => {
+    if (!dbAvailable) return t.skip('Postgres unavailable');
+    const { orgId } = await createTestOrg();
+    const { executeIngestTx } = require('../src/api/services/ingestService');
+
+    // Monorepo SBOMs from other tools list one purl per path. Postgres rejects an
+    // ON CONFLICT DO UPDATE that hits the same row twice in one statement.
+    const express = 'pkg:npm/express@4.18.2';
+    const cyclonedx = {
+        bomFormat: 'CycloneDX', specVersion: '1.6', version: 1,
+        components: [
+            { type: 'library', name: 'express', version: '4.18.2', purl: express },
+            { type: 'library', name: 'express', version: '4.18.2', purl: express },
+            { type: 'library', name: 'lodash',  version: '4.17.21', purl: 'pkg:npm/lodash@4.17.21' },
+        ],
+        vulnerabilities: [
+            { id: 'GHSA-dup-0001', affects: [{ ref: express }, { ref: express }] },
+            { id: 'GHSA-dup-0001', affects: [{ ref: express }] },
+            { affects: [{ ref: 'pkg:npm/lodash@4.17.21' }] },   // no id
+        ],
+    };
+
+    const client = await db.pool.connect();
+    try {
+        await client.query('BEGIN');
+        const { sbomId } = await executeIngestTx(client, orgId, 'dup-purl-app', {
+            version: '1.0.0', commit: null, branch: null,
+            cyclonedx, spdx: null, aibom: null,
+            stats: { totalComponents: 3, vulnerabilities: 3, critical: 0, qualityScore: 0, ecosystems: ['npm'] },
+        });
+        await client.query('COMMIT');
+
+        const { rows: [sbom] } = await db.query('SELECT component_count FROM sboms WHERE id = $1', [sbomId]);
+        assert.strictEqual(sbom.component_count, 2);
+        const { rows: comps } = await db.query('SELECT purl FROM components WHERE org_id = $1 ORDER BY purl', [orgId]);
+        assert.deepStrictEqual(comps.map((r) => r.purl), [express, 'pkg:npm/lodash@4.17.21']);
+        const { rows: vulns } = await db.query('SELECT osv_id FROM vulnerabilities WHERE org_id = $1', [orgId]);
+        assert.deepStrictEqual(vulns.map((r) => r.osv_id), ['GHSA-dup-0001']);
+    } catch (e) {
+        await client.query('ROLLBACK');
+        throw e;
+    } finally {
+        client.release();
+    }
+});
+
+test('ingest: AI summary columns come from the AI-BOM, not from client stats', async (t) => {
+    if (!dbAvailable) return t.skip('Postgres unavailable');
+    const { orgId } = await createTestOrg();
+    const { executeIngestTx } = require('../src/api/services/ingestService');
+
+    const aibom = {
+        components: [{ name: 'm', aiMetadata: { role: 'model-weights' } }, { name: 'f', aiMetadata: { role: 'framework' } }],
+        threats: [{ id: 'AI-001', severity: 'CRITICAL' }, { id: 'AI-009', severity: 'HIGH' }],
+        agentic: { boundaries: { leastAgencyScore: 40 } },
+    };
+
+    const client = await db.pool.connect();
+    try {
+        await client.query('BEGIN');
+        const { sbomId } = await executeIngestTx(client, orgId, 'ai-summary-app', {
+            version: '1.0.0', commit: null, branch: null,
+            cyclonedx: { bomFormat: 'CycloneDX', specVersion: '1.6', version: 1, components: [], vulnerabilities: [] },
+            spdx: null, aibom,
+            stats: { totalComponents: 0, vulnerabilities: 0, critical: 0, qualityScore: 0, ecosystems: [],
+                     aiModels: 0, aiThreats: 0, aiCritical: 0, leastAgencyScore: 100 },
+        });
+        await client.query('COMMIT');
+
+        const { rows: [s] } = await db.query(
+            'SELECT ai_models, ai_threats, ai_critical, least_agency_score FROM sboms WHERE id = $1', [sbomId]);
+        assert.deepStrictEqual(
+            { ...s },
+            { ai_models: 1, ai_threats: 2, ai_critical: 1, least_agency_score: 40 },
+        );
+    } catch (e) {
+        await client.query('ROLLBACK');
+        throw e;
+    } finally {
+        client.release();
+    }
+});
+
+test('webhooks: an event is claimed once; a rolled-back claim can be retried; a concurrent duplicate is skipped', async (t) => {
+    if (!dbAvailable) return t.skip('Postgres unavailable');
+    const { claimStripeEvent } = require('../src/api/routes/webhooks');
+    const crypto = require('crypto');
+    const event = { id: `evt_itest_${crypto.randomBytes(6).toString('hex')}`, type: 'customer.subscription.trial_will_end' };
+    try {
+        // A handler that fails rolls its claim back, so Stripe's retry runs it again.
+        await assert.rejects(db.tx(async (client) => {
+            assert.strictEqual(await claimStripeEvent(client, event), true);
+            throw new Error('handler failed');
+        }), /handler failed/);
+        assert.strictEqual(await db.tx((client) => claimStripeEvent(client, event)), true);    // the retry
+        assert.strictEqual(await db.tx((client) => claimStripeEvent(client, event)), false);   // a redelivery
+
+        // Two deliveries at once: the second waits on the first's claim, then skips.
+        const twin = { id: `evt_itest_${crypto.randomBytes(6).toString('hex')}`, type: event.type };
+        const c1 = await db.pool.connect();
+        const c2 = await db.pool.connect();
+        try {
+            await c1.query('BEGIN');
+            await c2.query('BEGIN');
+            assert.strictEqual(await claimStripeEvent(c1, twin), true);
+            const second = claimStripeEvent(c2, twin);
+            await c1.query('COMMIT');
+            assert.strictEqual(await second, false);
+            await c2.query('ROLLBACK');
+        } finally {
+            c1.release();
+            c2.release();
+        }
+        await db.query('DELETE FROM stripe_events WHERE event_id = $1', [twin.id]);
+    } finally {
+        await db.query('DELETE FROM stripe_events WHERE event_id = $1', [event.id]);
+    }
+});
+
+test('ingest route: a repeated purl is a 201, and the response reports what was stored', async (t) => {
+    if (!dbAvailable) return t.skip('Postgres unavailable');
+    const { apiKey } = await createTestOrg();
+    const { server, base } = await routeServer(require('../src/api/routes/ingest'));
+    const purl = 'pkg:npm/express@4.18.2';
+    try {
+        const { status, body } = await getJson(base, apiKey, '/api/v1/ingest', { method: 'POST', body: JSON.stringify({
+            app: 'route-dup-app', version: '1.0',
+            cyclonedx: { ...EMPTY_CDX,
+                components: [
+                    { type: 'library', name: 'express', version: '4.18.2', purl },
+                    { type: 'library', name: 'express', version: '4.18.2', purl },
+                    { type: 'library', name: 'lodash', version: '4.17.15', purl: 'pkg:npm/lodash@4.17.15' },
+                    { type: 'library', name: 'lodash', version: '4.17.19', purl: 'pkg:npm/lodash@4.17.19' },
+                ],
+                vulnerabilities: [
+                    { id: 'GHSA-route-1', ratings: [{ severity: 'critical' }], affects: [{ ref: purl }] },
+                    { id: 'GHSA-route-1', ratings: [{ severity: 'critical' }], affects: [{ ref: purl }] },
+                    { affects: [{ ref: purl }] },
+                    // One advisory on two versions counts twice, as the CLI counts it.
+                    { id: 'GHSA-route-2', ratings: [{ severity: 'high' }], affects: [{ ref: 'pkg:npm/lodash@4.17.15' }] },
+                    { id: 'GHSA-route-2', ratings: [{ severity: 'high' }], affects: [{ ref: 'pkg:npm/lodash@4.17.19' }] },
+                ] },
+            // The client claims numbers the AI-BOM does not support.
+            stats: { totalComponents: 4, aiModels: 9, aiThreats: 9, aiCritical: 9, leastAgencyScore: 100 },
+            aibom: { components: [{ aiMetadata: { role: 'model-weights' } }], threats: [{ severity: 'HIGH' }],
+                     agentic: { boundaries: { leastAgencyScore: 35 } } },
+        }) });
+        assert.strictEqual(status, 201);
+        assert.deepStrictEqual(
+            { aiModels: body.aiModels, aiThreats: body.aiThreats, aiCritical: body.aiCritical, leastAgencyScore: body.leastAgencyScore },
+            { aiModels: 1, aiThreats: 1, aiCritical: 0, leastAgencyScore: 35 });
+        const { rows: [s] } = await db.query(
+            'SELECT component_count, vulnerability_count, critical_count FROM sboms WHERE id = $1', [body.sbomId]);
+        assert.deepStrictEqual({ ...s }, { component_count: 3, vulnerability_count: 3, critical_count: 1 });
+    } finally {
+        server.close();
+    }
+});
+
 test('ingest: duplicate app name reuses same app row', async (t) => {
     if (!dbAvailable) return t.skip('Postgres unavailable');
     const { orgId } = await createTestOrg();
@@ -620,6 +779,25 @@ test('vex: caps on osv_id, impact_statement and ids, and a paged list', async (t
         assert.strictEqual(page.body.next_offset, 2);
         assert.strictEqual((await getJson(base, apiKey, '/api/v1/vex?component_id=not-a-uuid')).status, 400);
         assert.strictEqual((await getJson(base, apiKey, '/api/v1/vex?osv_id=a&osv_id=b')).status, 400);
+    } finally {
+        server.close();
+    }
+});
+
+test('scan: a ref git would read as an option, or not a branch name, is a 400 before anything is queued', async (t) => {
+    if (!dbAvailable) return t.skip('Postgres unavailable');
+    const { orgId, apiKey } = await createTestOrg();
+    const { server, base } = await routeServer(require('../src/api/routes/scans'));
+    const post = (body) => getJson(base, apiKey, '/api/v1/scan', { method: 'POST', body: JSON.stringify(body) });
+    try {
+        for (const ref of ['--upload-pack=touch /tmp/x', '-u', 'a..b', 'has space', 'a:b']) {
+            assert.strictEqual((await post({ repo: 'sbomix-test/ok', ref })).status, 400, `ref ${ref}`);
+        }
+        for (const repo of ['sbomix-test/ok@--upload-pack=x', 'https://github.com/sbomix-test/ok/tree/-x']) {
+            assert.strictEqual((await post({ repo })).status, 400, `repo ${repo}`);
+        }
+        const { rows: [c] } = await db.query('SELECT COUNT(*)::int AS n FROM scan_jobs WHERE org_id = $1', [orgId]);
+        assert.strictEqual(c.n, 0);
     } finally {
         server.close();
     }

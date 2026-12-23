@@ -19,6 +19,9 @@ emailService.sendEmail = async (msg) => { sentEmails.push(msg); };   // before w
 const webhooks = require('../src/api/routes/webhooks');
 
 let server, base, queries;
+// The route's look-up of an earlier delivery, before it calls Stripe.
+const isPrecheck = (sql) => /^\s*SELECT 1 FROM stripe_events/.test(sql);
+let eventSeq = 0;
 
 before(async () => {
     stripe.webhooks.constructEvent = (body) => JSON.parse(body.toString());
@@ -26,7 +29,10 @@ before(async () => {
         id, status: 'active', current_period_end: 1_900_000_000,
         items: { data: [{ price: { id: 'price_x' } }] },
     });
-    db.query = async (sql, params) => { queries.push({ sql, params }); return { rows: [] }; };
+    db.query = async (sql, params) => { queries.push({ sql, params }); return { rows: [], rowCount: isPrecheck(sql) ? 0 : 1 }; };
+    // The handler runs in db.tx. This client uses whatever db.query is at call
+    // time, so a test that swaps db.query still sees every query.
+    db.tx = async (fn) => fn({ query: (sql, params) => db.query(sql, params) });
 
     const app = express();
     app.use(webhooks);
@@ -43,7 +49,7 @@ after(async () => {
 beforeEach(() => { queries = []; });
 
 function send(type, session) {
-    const body = JSON.stringify({ type, data: { object: {
+    const body = JSON.stringify({ id: `evt_${++eventSeq}`, type, data: { object: {
         mode: 'subscription', subscription: 'sub_1', customer: 'cus_1',
         metadata: { org_id: 'org_1' }, ...session,
     } } });
@@ -78,7 +84,8 @@ test('async_payment_succeeded upgrades the plan', async () => {
 
 test('trial-ending email escapes the org name and states the renewal terms', async () => {
     const realQuery = db.query;
-    db.query = async () => ({ rows: [{ name: '<img src=x onerror=alert(1)>', email: 'o@example.com', plan: 'team' }] });
+    db.query = async (sql) => (isPrecheck(sql) ? { rows: [], rowCount: 0 }
+        : { rows: [{ name: '<img src=x onerror=alert(1)>', email: 'o@example.com', plan: 'team' }], rowCount: 1 });
     try {
         const body = JSON.stringify({ type: 'customer.subscription.trial_will_end',
             data: { object: { id: 'sub_1', trial_end: 1_900_000_000,
@@ -97,4 +104,108 @@ test('trial-ending email escapes the org name and states the renewal terms', asy
     assert.doesNotMatch(sentEmails[0].html, /<img/);
     assert.match(sentEmails[0].html, /&lt;img/);
     assert.match(sentEmails[0].html, /charged \$990 per year plus any tax .* renews automatically until you cancel/);
+});
+
+// Send any event object (send() above builds checkout sessions only).
+function sendEvent(event) {
+    return new Promise((resolve, reject) => {
+        const req = http.request(`${base}/webhooks/stripe`, { method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'stripe-signature': 't=1,v1=x' },
+        }, (res) => { res.resume(); res.on('end', () => resolve(res.statusCode)); });
+        req.on('error', reject);
+        req.end(JSON.stringify(event));
+    });
+}
+
+test('a redelivered event is skipped before Stripe is called', async () => {
+    const realQuery = db.query;
+    const realRetrieve = stripe.subscriptions.retrieve;
+    stripe.subscriptions.retrieve = async () => { throw new Error('subscription gone'); };
+    db.query = async (sql, params) => { queries.push({ sql, params }); return { rows: [], rowCount: 1 }; };
+    try {
+        const status = await sendEvent({ id: 'evt_seen', type: 'invoice.payment_succeeded', data: { object: { subscription: 'sub_1' } } });
+        assert.strictEqual(status, 200);
+    } finally {
+        db.query = realQuery;
+        stripe.subscriptions.retrieve = realRetrieve;
+    }
+    assert.strictEqual(queries.length, 1);
+    assert.ok(isPrecheck(queries[0].sql));
+});
+
+test('a duplicate that loses the claim race is skipped: no email and no writes', async () => {
+    const realQuery = db.query;
+    const emailsBefore = sentEmails.length;
+    // The other delivery has not committed when this one looks, then holds the claim.
+    db.query = async (sql, params) => {
+        queries.push({ sql, params });
+        if (isPrecheck(sql) || /INSERT INTO stripe_events/.test(sql)) return { rows: [], rowCount: 0 };
+        return { rows: [{ name: 'Org', email: 'o@example.com', plan: 'team' }], rowCount: 1 };
+    };
+    try {
+        const status = await sendEvent({ id: 'evt_dup', type: 'customer.subscription.trial_will_end',
+            data: { object: { id: 'sub_1', trial_end: 1_900_000_000 } } });
+        assert.strictEqual(status, 200);
+    } finally {
+        db.query = realQuery;
+    }
+    assert.strictEqual(sentEmails.length, emailsBefore);
+    assert.deepStrictEqual(queries.map((q) => q.sql.trim().split(/\s+/)[0]), ['SELECT', 'INSERT']);
+});
+
+test('invoice events write the status Stripe reports now, not one the event implies', async () => {
+    const realRetrieve = stripe.subscriptions.retrieve;
+    stripe.subscriptions.retrieve = async (id) => ({ id, status: 'unpaid' });
+    try {
+        await sendEvent({ id: 'evt_inv1', type: 'invoice.payment_succeeded', data: { object: { subscription: 'sub_9' } } });
+        await sendEvent({ id: 'evt_inv2', type: 'invoice.payment_failed',    data: { object: { subscription: 'sub_9' } } });
+    } finally {
+        stripe.subscriptions.retrieve = realRetrieve;
+    }
+    const updates = queries.filter((q) => /SET subscription_status = \$1/.test(q.sql));
+    assert.strictEqual(updates.length, 2);
+    for (const u of updates) assert.deepStrictEqual(u.params, ['unpaid', 'sub_9']);
+});
+
+test('an invoice in the 2025-03-31+ shape (subscription under parent) is applied too', async () => {
+    const realRetrieve = stripe.subscriptions.retrieve;
+    stripe.subscriptions.retrieve = async (id) => ({ id, status: 'past_due' });
+    try {
+        await sendEvent({ id: 'evt_inv_basil', type: 'invoice.payment_failed',
+            data: { object: { parent: { type: 'subscription_details', subscription_details: { subscription: 'sub_7' } } } } });
+    } finally {
+        stripe.subscriptions.retrieve = realRetrieve;
+    }
+    const upd = queries.find((q) => /SET subscription_status = \$1/.test(q.sql));
+    assert.ok(upd, 'no status written');
+    assert.deepStrictEqual(upd.params, ['past_due', 'sub_7']);
+});
+
+test('subscription.updated writes the current subscription, not the event snapshot', async () => {
+    const realQuery = db.query;
+    const realRetrieve = stripe.subscriptions.retrieve;
+    stripe.subscriptions.retrieve = async (id) => ({ id, status: 'canceled', current_period_end: 1_900_000_000,
+        items: { data: [{ price: { id: 'price_x' } }] } });
+    db.query = async (sql, params) => { queries.push({ sql, params }); return isPrecheck(sql) ? { rows: [], rowCount: 0 } : { rows: [{ id: 'org_1' }], rowCount: 1 }; };
+    try {
+        await sendEvent({ id: 'evt_upd', type: 'customer.subscription.updated',
+            data: { object: { id: 'sub_1', status: 'active', items: { data: [{ price: { id: 'price_x' } }] } } } });
+    } finally {
+        db.query = realQuery;
+        stripe.subscriptions.retrieve = realRetrieve;
+    }
+    const upd = queries.find((q) => /SET plan = COALESCE/.test(q.sql));
+    assert.ok(upd, 'no update written');
+    assert.strictEqual(upd.params[1], 'canceled');
+});
+
+test('a handler error is a 500, so Stripe retries the event', async () => {
+    const realRetrieve = stripe.subscriptions.retrieve;
+    stripe.subscriptions.retrieve = async () => { throw new Error('Stripe is down'); };
+    try {
+        const status = await sendEvent({ id: 'evt_err', type: 'invoice.payment_succeeded', data: { object: { subscription: 'sub_1' } } });
+        assert.strictEqual(status, 500);
+    } finally {
+        stripe.subscriptions.retrieve = realRetrieve;
+    }
 });

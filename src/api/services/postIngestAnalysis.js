@@ -2,9 +2,13 @@
 
 const db              = require('../db');
 const { enrichWithOSV } = require('../../osv');
+const { dedupeComponents } = require('./ingestService');
 
 async function osvEnrichAsync(orgId, cdxComponents, purlToCompId, sbomId) {
-    const components = cdxComponents.map(c => ({
+    // One entry per purl, and one row per (component, advisory) below: OSV results
+    // are copied to every duplicate, and an upsert that touches the same row twice
+    // fails as a whole (SQLSTATE 21000), which would drop this enrichment silently.
+    const components = dedupeComponents(cdxComponents).map(c => ({
         name:      c.name,
         version:   c.version || 'unknown',
         purl:      c.purl,
@@ -14,11 +18,15 @@ async function osvEnrichAsync(orgId, cdxComponents, purlToCompId, sbomId) {
     await enrichWithOSV(components, { timeout: 20000 });
 
     const vulnRows = [];
+    const seenRows = new Set();
     for (const comp of components) {
         if (!comp.vulnerabilities?.length) continue;
         const compId = purlToCompId.get(comp.purl);
         if (!compId) continue;
         for (const v of comp.vulnerabilities) {
+            const key = `${compId}\u0000${v.id}`;
+            if (!v.id || seenRows.has(key)) continue;
+            seenRows.add(key);
             vulnRows.push({
                 compId,
                 osvId:        v.id,
