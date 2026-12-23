@@ -692,6 +692,8 @@ docker compose up -d
 
 API available at `http://localhost:3080`.
 
+The API keeps every SBOM you upload. To delete SBOMs older than each org's plan `retentionDays` once a day, as sbomix.com does, set `SBOM_RETENTION_ENABLED=true` in `.env`. Each app's newest SBOM and SBOMs from the current month are always kept. Orgs created through the admin API are on the expired-trial plan, which keeps 7 days.
+
 ### Key Endpoints
 
 | Method | Path | Description |

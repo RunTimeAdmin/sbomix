@@ -64,6 +64,7 @@ services:
       KATZILLA_API_KEY: ${KATZILLA_API_KEY:-}
       SCAN_TIMEOUT_MS:     ${SCAN_TIMEOUT_MS:-180000}
       SCAN_WORKER_POLL_MS: ${SCAN_WORKER_POLL_MS:-2000}
+      SBOM_RETENTION_ENABLED: ${SBOM_RETENTION_ENABLED:-false}
     depends_on:
       db:
         condition: service_healthy
