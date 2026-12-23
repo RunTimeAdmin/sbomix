@@ -10,6 +10,8 @@ Changes to the sbomix CLI, the GitHub Action and the self-hosted API.
 - Self-hosted API: nothing changes unless you set `SBOM_RETENTION_ENABLED=true`. The deletion is off by default, because orgs created through the admin API are on the expired-trial plan and would keep only 7 days.
 - Pricing page: the PR gate is described as it works. The GitHub Action's `fail-on-critical: true` fails the check on any known critical vulnerability in the scan (not only ones a pull request adds), on every plan and without an account. Team no longer lists it as a Team feature. The plan-limit answer now says what happens: uploads and hosted scans stop with an upgrade message at the app or monthly SBOM limit, and nothing is deleted. The free-tools answer no longer mentions team features.
 - Hosted API: customers switch plans themselves under Manage billing instead of emailing support. The checkout conflict message, the dashboard billing note and the pricing FAQ say so, and the FAQ gives the timing: upgrades start at once with a prorated charge, downgrades and annual-to-monthly moves start at the end of the billing period, and a switch during the trial keeps the trial. Self-hosters who want the same need plan switching turned on in their own Stripe customer portal settings.
+- Self-hosted API: the Docker image runs on Node 26, the current LTS (`node:26-alpine`, pinned by digest). Rebuild the image to pick it up. The `engines` floor stays at Node 22.12, so the CLI still runs on Node 22.
+- GitHub Action: it sets up Node 26 instead of Node 22. setup-node leaves that Node on the PATH for the rest of the job, so a later step in your workflow with no `setup-node` of its own now runs on Node 26.
 
 ### Fixed
 
