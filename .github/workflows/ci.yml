@@ -16,7 +16,7 @@ jobs:
     strategy:
       matrix:
         # 22.12 is the engines floor: commander 15 (ESM-only) declares it.
-        node: ['22.12', '22', '24']
+        node: ['22.12', '22', '24', '26']
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -72,7 +72,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '22'
+          node-version: '26'
           cache: npm
 
       - name: Install dependencies (CLI + API)
@@ -94,7 +94,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '22'
+          node-version: '26'
           cache: npm
 
       - run: npm ci
@@ -108,7 +108,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '22'
+          node-version: '26'
           cache: npm
 
       - run: npm ci
@@ -121,7 +121,7 @@ jobs:
     strategy:
       matrix:
         # The engines floor and the newest LTS.
-        node: ['22.12', '24']
+        node: ['22.12', '26']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
