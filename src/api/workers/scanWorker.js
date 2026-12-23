@@ -16,7 +16,7 @@ const { osvEnrichAsync }        = require('../services/postIngestAnalysis');
 const { parseGitHubTarget, cloneRepoAsync } = require('../../github');
 const { runPipelineInThread }   = require('./pipelineThread');
 const { applyKEVAfterIngest }   = require('../../kev');
-const { pruneExpiredSboms }     = require('../services/retentionService');
+const { pruneExpiredSboms, retentionEnabled } = require('../services/retentionService');
 
 const WORKER_ID      = `worker-${crypto.randomBytes(4).toString('hex')}`;
 const POLL_MS        = Number(process.env.SCAN_WORKER_POLL_MS) || 2000;
@@ -110,6 +110,8 @@ async function runJob(job) {
 
 let lastRecovery = 0;
 let lastRetention = 0;
+const RETENTION_ON = retentionEnabled();
+console.log(`[worker] SBOM history retention ${RETENTION_ON ? 'on' : 'off (SBOM_RETENTION_ENABLED is not true)'}`);
 
 async function poll() {
     try {
@@ -120,7 +122,7 @@ async function poll() {
                 console.error('[worker/recovery]', err.message)
             );
         }
-        if (now - lastRetention > RETENTION_MS) {
+        if (RETENTION_ON && now - lastRetention > RETENTION_MS) {
             lastRetention = now;
             await pruneExpiredSboms(db).catch(err =>
                 console.error('[worker/retention]', err.message)
