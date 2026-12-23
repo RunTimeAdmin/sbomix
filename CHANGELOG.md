@@ -2,7 +2,13 @@
 
 Changes to the sbomix CLI, the GitHub Action and the self-hosted API.
 
-## Unreleased
+## 2.1.0 (2026-12-23)
+
+### Changed
+
+- CLI and GitHub Action: sbomix no longer runs `mvn dependency:list` on its own when it finds a `pom.xml`. Maven runs code from the project it builds, and the scanned project may not be yours. Maven projects now report their declared dependencies. For the full transitive graph, pass `--resolve-maven` (also on `cra-check` and `ai-bom`; Action: `resolve-maven: true`), only on code you trust. The hosted scanner never runs Maven.
+- GitHub Action: the actions it calls (setup-node, upload-artifact, github-script) are pinned to commit SHAs instead of tags, and it installs its own dependencies with `npm ci`, exactly as locked.
+- Pricing page, dashboard and billing API: Team and Business no longer list user seats or Slack and webhook alerts, and `limits.seats` is 1 on every plan. An organization is a single sign-in today, and alerts go by email.
 
 ### Added
 
@@ -12,6 +18,10 @@ Changes to the sbomix CLI, the GitHub Action and the self-hosted API.
 
 ### Fixed
 
+- Self-hosted API: an SBOM that lists the same purl more than once, or the same advisory twice for one component, now ingests instead of failing with a 500. Monorepo SBOMs from other tools often repeat a purl once per path. Each component and each (component, advisory) pair is stored once. A vulnerability without an `id` is skipped instead of failing the upload, and a CycloneDX with no `components` no longer errors. Post-upload OSV enrichment for such an SBOM no longer fails in the background, and the SBOM's vulnerability counts no longer count a repeated entry twice (one count per affected component and advisory, as the CLI counts).
+- Self-hosted API: an SBOM's AI summary (AI models, threats, critical threats, Least Agency Score) is now computed from the uploaded AI-BOM rather than taken from the client's `stats`, the way component and vulnerability counts already come from the CycloneDX. Uploads from the CLI and the Action now also record the Least Agency Score, which their stats never carried. The upload response reports these stored values.
+- Self-hosted API: each Stripe webhook event is applied once. Stripe delivers events at least once, and a redelivered event used to repeat its effects, such as a second trial-ending email. Invoice and subscription-update events now write the subscription's current status from Stripe, so an event that arrives late cannot undo a newer change. Stripe is read before the database transaction opens and the trial email goes out after the change is saved, so a slow Stripe or email provider cannot tie up database connections. Resending an event from the Stripe dashboard now does nothing; delete its row from `stripe_events` first to apply it again. Invoice events are read in both the older shape and the one Stripe uses from API version 2025-03-31 (subscription under `parent`), so payment status keeps updating whichever version the webhook endpoint is set to. Run `deploy/migrate_011_stripe_events.sql` before the upgraded API starts taking webhooks: without the table every webhook fails (Stripe retries, so nothing is lost, only delayed).
+- CLI and hosted scanner: a cloned repository checks symlinks out as plain files and refuses the file transport. A ref that git could read as an option, or that is not a valid branch or tag name, is rejected, including one written into `repo` (`owner/repo@ref` or a `/tree/` URL); the hosted scan API answers 400.
 - Self-hosted API: a subscription that Stripe has stopped billing (unpaid, canceled, paused or incomplete) now counts as the free plan. Before, it kept the paid plan's limits. A past-due subscription keeps its plan while Stripe retries the payment.
 - Self-hosted API: only an org's first checkout gets the 14-day Stripe trial. Cancelling and subscribing again no longer starts a new trial.
 - Self-hosted API: plan limits now hold under parallel requests. The app and monthly scan checks run inside the ingest transaction with the org row locked, so parallel uploads can no longer pass the same check (10 parallel uploads of new apps all got in on a 1-app plan). Hosted scans check and queue the same way, so parallel requests can no longer start more than 2 scans at once or go past the monthly cap.
