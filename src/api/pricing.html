@@ -178,6 +178,7 @@
       <li><span class="check">✓</span> CVE lookup via OSV.dev</li>
       <li><span class="check">✓</span> CISA KEV flags</li>
       <li><span class="check">✓</span> GitHub Action (public/OSS)</li>
+      <li><span class="check">✓</span> Fail CI on critical CVEs</li>
       <li><span class="check">✓</span> Hosted dashboard (1 app)</li>
       <li><span class="check-muted">—</span> <span style="color:var(--muted)">SBOM diff</span></li>
       <li><span class="check-muted">—</span> <span style="color:var(--muted)">Vuln alert emails</span></li>
@@ -215,7 +216,6 @@
       <li><span class="check">✓</span> Vuln alert emails</li>
       <li><span class="check">✓</span> Server-side repo scanning</li>
       <li><span class="check">✓</span> Email support</li>
-      <li><span class="check-muted">—</span> <span style="color:var(--muted)">PR gate enforcement</span></li>
     </ul>
   </div>
 
@@ -242,7 +242,6 @@
     </div>
     <ul class="features">
       <li class="feat-section">Everything in Hosted, plus</li>
-      <li><span class="check">✓</span> PR gate — block merges on new criticals</li>
       <li><span class="check">✓</span> GitHub Action central tracking</li>
       <li><span class="check">✓</span> Dockerfile audit + base image CVEs</li>
       <li><span class="check">✓</span> Scoped API keys</li>
@@ -338,7 +337,7 @@
 
   <div class="faq-item">
     <button class="faq-q">Is the CLI and GitHub Action always free?<span class="faq-chevron">⌄</span></button>
-    <div class="faq-a">Yes. The CLI and GitHub Action are open source and free for local generation and export. Paid plans add hosted ingestion, central tracking, history, alerts, and team features via the API.</div>
+    <div class="faq-a">Yes. The CLI and GitHub Action are open source and free for local generation and export. Paid plans add hosted ingestion, central tracking, history and alerts through the API.</div>
   </div>
 
   <div class="faq-item">
@@ -347,13 +346,13 @@
   </div>
 
   <div class="faq-item">
-    <button class="faq-q">How does the PR gate work?<span class="faq-chevron">⌄</span></button>
-    <div class="faq-a">Add the SBOMix GitHub Action to your workflow. On each PR it generates an SBOM and diffs it against the base branch. If new critical CVEs are introduced, the check fails and the merge is blocked. You control the threshold (critical-only, or critical + high). Available on Team and above.</div>
+    <button class="faq-q">Can SBOMix block a pull request?<span class="faq-chevron">⌄</span></button>
+    <div class="faq-a">Yes, on every plan, and without an account. Set <code>fail-on-critical: true</code> on the SBOMix GitHub Action and its check fails when any dependency has a known critical vulnerability. Make that check required in branch protection and the merge is blocked. It counts every critical in the scan, including ones already on the base branch.</div>
   </div>
 
   <div class="faq-item">
     <button class="faq-q">What happens if I exceed my plan limits?<span class="faq-chevron">⌄</span></button>
-    <div class="faq-a">You'll get an email heads-up before you hit limits, and a prompt to upgrade in the dashboard. We don't cut off access or delete data without warning. Hard blocks only apply to clear abuse cases.</div>
+    <div class="faq-a">Uploads and hosted scans stop with an upgrade message once you reach your plan's app limit or monthly SBOM limit. The monthly count starts again on the first of each month. Nothing is deleted, and the SBOMs you already have stay in the dashboard.</div>
   </div>
 
   <div class="faq-item">

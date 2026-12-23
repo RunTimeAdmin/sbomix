@@ -118,6 +118,9 @@ async function poll() {
             );
         }
 
+        // shortcut: one job at a time per worker container, so a slow scan (up to the
+        // 3-minute timeout) holds up every other org's queued scan. Upgrade when scans
+        // wait in the queue: run a few jobs at once here, or more worker containers.
         const job = await claimNextScanJob(WORKER_ID);
         if (job) {
             logJob({ job: job.id, org: job.org_id, repo: job.repo, status: 'claimed', worker: WORKER_ID });
