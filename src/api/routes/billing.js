@@ -80,7 +80,7 @@ router.post('/api/v1/billing/checkout', requireScope('org:admin'), async (req, r
         const org    = rows[0];
         // Checkout would add a second subscription and leave the first one charging.
         if (org.stripe_subscription_id) {
-            return res.status(409).json({ error: 'You already have a subscription. Open Manage billing to cancel it, or email support@sbomix.com to switch plans.' });
+            return res.status(409).json({ error: 'You already have a subscription. Open Manage billing to switch plans or cancel.' });
         }
         const terms = renewalTerms(priceId, !!org.stripe_customer_id);
         if (req.body.agreed_terms !== terms) {
