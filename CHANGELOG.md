@@ -6,6 +6,7 @@ Changes to the sbomix CLI, the GitHub Action and the self-hosted API.
 
 ### Changed
 
+- Hosted API: SBOM history now follows the plan's History period (7 days on Free, 30 on Hosted, 180 on Team, 365 on Business; Enterprise keeps everything). The scan worker deletes older SBOMs once a day. It always keeps each app's newest SBOM and every SBOM from the current calendar month, which the monthly scan limit counts. An expired trial or an ended subscription gets the Free period; a `past_due` subscription keeps its paid one while Stripe retries the card. The pricing FAQ and the privacy policy say so.
 - Pricing page: the PR gate is described as it works. The GitHub Action's `fail-on-critical: true` fails the check on any known critical vulnerability in the scan (not only ones a pull request adds), on every plan and without an account. Team no longer lists it as a Team feature. The plan-limit answer now says what happens: uploads and hosted scans stop with an upgrade message at the app or monthly SBOM limit, and nothing is deleted. The free-tools answer no longer mentions team features.
 
 ### Fixed

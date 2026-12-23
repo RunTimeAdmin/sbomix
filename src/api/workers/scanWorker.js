@@ -16,11 +16,13 @@ const { osvEnrichAsync }        = require('../services/postIngestAnalysis');
 const { parseGitHubTarget, cloneRepoAsync } = require('../../github');
 const { runPipelineInThread }   = require('./pipelineThread');
 const { applyKEVAfterIngest }   = require('../../kev');
+const { pruneExpiredSboms }     = require('../services/retentionService');
 
 const WORKER_ID      = `worker-${crypto.randomBytes(4).toString('hex')}`;
 const POLL_MS        = Number(process.env.SCAN_WORKER_POLL_MS) || 2000;
 const TIMEOUT_MS     = Number(process.env.SCAN_TIMEOUT_MS)     || 180_000;
 const RECOVERY_MS    = 60_000;
+const RETENTION_MS   = 24 * 60 * 60 * 1000;
 
 process.stdout.write(`[worker] ${WORKER_ID} starting — poll=${POLL_MS}ms timeout=${TIMEOUT_MS}ms\n`);
 
@@ -107,6 +109,7 @@ async function runJob(job) {
 }
 
 let lastRecovery = 0;
+let lastRetention = 0;
 
 async function poll() {
     try {
@@ -115,6 +118,12 @@ async function poll() {
             lastRecovery = now;
             await recoverStaleJobs(TIMEOUT_MS).catch(err =>
                 console.error('[worker/recovery]', err.message)
+            );
+        }
+        if (now - lastRetention > RETENTION_MS) {
+            lastRetention = now;
+            await pruneExpiredSboms(db).catch(err =>
+                console.error('[worker/retention]', err.message)
             );
         }
 
