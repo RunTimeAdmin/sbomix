@@ -1,0 +1,121 @@
+'use strict';
+
+// The Stripe webhook route against a real Postgres: the event claim commits with
+// the writes, rolls back with a failed write (so Stripe's retry applies the
+// event), and makes a redelivery a no-op. The Stripe client and email are stubbed.
+// Needs DATABASE_URL; skipped without it. CI runs it in the Postgres job.
+
+const { test, before, after } = require('node:test');
+const assert = require('node:assert');
+const http   = require('node:http');
+const crypto = require('node:crypto');
+
+process.env.STRIPE_SECRET_KEY     = process.env.STRIPE_SECRET_KEY || 'sk_test_placeholder';   // the client is stubbed below
+process.env.STRIPE_WEBHOOK_SECRET = 'whsec_test';
+
+const db = require('../src/api/db');
+const { stripe } = require('../src/api/stripe');
+const express = require('../src/api/node_modules/express');
+const emailService = require('../src/api/services/emailService');
+const sent = [];
+let mailer = async (msg) => { sent.push(msg); };              // a test may swap this
+emailService.sendEmail = (msg) => mailer(msg);                // before webhooks destructures it
+const webhooks = require('../src/api/routes/webhooks');
+
+const tag   = crypto.randomBytes(6).toString('hex');
+const email = `integration-test-wh-${tag}@sbomix.test`;
+const subId = `sub_itest_${tag}`;
+const eventIds = [];
+let dbAvailable = false;
+let server, base;
+let retrieved = {};   // what the stubbed stripe.subscriptions.retrieve returns
+
+before(async () => {
+    try {
+        await db.query('SELECT 1');
+        dbAvailable = true;
+    } catch {
+        return;
+    }
+    stripe.webhooks.constructEvent = (body) => JSON.parse(body.toString());
+    stripe.subscriptions.retrieve  = async (id) => ({
+        id, status: 'active', current_period_end: 1_900_000_000,
+        items: { data: [{ price: { id: 'price_x' } }] }, ...retrieved,
+    });
+    await db.query(
+        `INSERT INTO organizations (name, email, api_key, plan, stripe_subscription_id, subscription_status)
+         VALUES ('Webhook Test Org', $1, $2, 'team', $3, 'active')`,
+        [email, crypto.randomBytes(20).toString('hex'), subId]
+    );
+    const app = express();
+    app.use(webhooks);
+    server = app.listen(0, '127.0.0.1');
+    await new Promise((r) => server.once('listening', r));
+    base = `http://127.0.0.1:${server.address().port}`;
+});
+
+after(async () => {
+    if (server) server.close();
+    if (dbAvailable) {
+        await db.query('DELETE FROM stripe_events WHERE event_id = ANY($1)', [eventIds]);
+        await db.query('DELETE FROM organizations WHERE email = $1', [email]);
+    }
+    await db.pool.end().catch(() => {});
+});
+
+function deliver(type, object, suffix = '') {
+    const id = `evt_itest_${type.replace(/\W/g, '_')}_${tag}${suffix}`;
+    if (!eventIds.includes(id)) eventIds.push(id);
+    return new Promise((resolve, reject) => {
+        const req = http.request(`${base}/webhooks/stripe`, { method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'stripe-signature': 't=1,v1=x' },
+        }, (res) => { res.resume(); res.on('end', () => resolve({ id, status: res.statusCode })); });
+        req.on('error', reject);
+        req.end(JSON.stringify({ id, type, data: { object } }));
+    });
+}
+
+const claimed = async (id) => (await db.query('SELECT 1 FROM stripe_events WHERE event_id = $1', [id])).rowCount === 1;
+
+test('a write that fails rolls the claim back, so the retry applies the event', async (t) => {
+    if (!dbAvailable) return t.skip('Postgres unavailable');
+
+    // to_timestamp() rejects this inside the transaction, after the claim.
+    retrieved = { status: 'past_due', current_period_end: 'not-a-time' };
+    const first = await deliver('customer.subscription.updated', { id: subId });
+    assert.strictEqual(first.status, 500);
+    assert.strictEqual(await claimed(first.id), false, 'the claim must roll back with the failed write');
+
+    retrieved = { status: 'past_due' };
+    const retry = await deliver('customer.subscription.updated', { id: subId });
+    assert.strictEqual(retry.status, 200);
+    assert.strictEqual(await claimed(retry.id), true);
+    const { rows: [org] } = await db.query('SELECT subscription_status FROM organizations WHERE email = $1', [email]);
+    assert.strictEqual(org.subscription_status, 'past_due');
+    retrieved = {};
+});
+
+test('a redelivered trial event sends one email', async (t) => {
+    if (!dbAvailable) return t.skip('Postgres unavailable');
+    const object = { id: subId, trial_end: 1_900_000_000 };
+    assert.strictEqual((await deliver('customer.subscription.trial_will_end', object)).status, 200);
+    assert.strictEqual((await deliver('customer.subscription.trial_will_end', object)).status, 200);
+    await new Promise((r) => setImmediate(r));   // the email runs after the response
+    assert.strictEqual(sent.filter((m) => m.to === email).length, 1);
+});
+
+test('a failed email does not undo the event: it is sent after the change is saved', async (t) => {
+    if (!dbAvailable) return t.skip('Postgres unavailable');
+    const real = mailer;
+    let tried = false;
+    mailer = async () => { tried = true; throw new Error('mail provider down'); };
+    try {
+        const { id, status } = await deliver('customer.subscription.trial_will_end', { id: subId, trial_end: 1_900_000_000 }, '_mailfail');
+        assert.strictEqual(status, 200);
+        assert.strictEqual(await claimed(id), true);
+        await new Promise((r) => setImmediate(r));
+        assert.strictEqual(tried, true, 'the email was never attempted');
+    } finally {
+        mailer = real;
+    }
+});

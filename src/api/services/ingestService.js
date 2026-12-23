@@ -35,15 +35,89 @@ async function enforcePlanLimits(client, orgId, appName) {
     }
 }
 
+// One row per purl. Postgres rejects an INSERT ... ON CONFLICT DO UPDATE that
+// touches the same row twice in one statement (SQLSTATE 21000), and SBOMs from
+// other tools often repeat a purl (monorepos list it once per path). First wins,
+// like the CLI's own dedupe.
+function dedupeComponents(cdxComponents) {
+    const byPurl = new Map();
+    for (const c of cdxComponents || []) {
+        if (typeof c?.purl !== 'string' || !c.purl || byPurl.has(c.purl)) continue;
+        byPurl.set(c.purl, c);
+    }
+    return [...byPurl.values()];
+}
+
+// One row per (component, advisory) for the same reason. Entries without an id
+// are skipped: vulnerabilities.osv_id is NOT NULL.
+function buildVulnRows(cdxVulns, purlToCompId) {
+    const byKey = new Map();
+    for (const v of cdxVulns || []) {
+        const osvId = typeof v?.id === 'string' && v.id ? v.id : null;
+        if (!osvId) continue;
+        const cveId  = v.advisories?.find(a => a.title?.startsWith('CVE-'))?.title
+                    || (osvId.startsWith('CVE-') ? osvId : null);
+        const rating = v.ratings?.[0];
+        for (const affected of (v.affects || [])) {
+            const compId = purlToCompId.get(affected?.ref);
+            const key    = `${compId}\u0000${osvId}`;
+            if (!compId || byKey.has(key)) continue;
+            byKey.set(key, {
+                compId, osvId, cveId,
+                severity:  rating?.severity?.toUpperCase() ?? null,
+                cvssScore: rating?.score ?? null,
+                title:     v.description || null,
+            });
+        }
+    }
+    return [...byKey.values()];
+}
+
+// The AI summary columns come from the AI-BOM's own evidence (components,
+// threats, agentic boundaries), the way component and vulnerability counts come
+// from the CycloneDX, so the dashboard summary cannot disagree with the stored
+// document. Same formulas as the CLI (src/aibom.js). Client stats are used only
+// when no AI-BOM was sent.
+function deriveAiSummary(aibom, stats) {
+    const asCount = (n) => (Number.isInteger(n) && n >= 0 && n <= 2147483647 ? n : 0);
+    const asScore = (n) => (Number.isInteger(n) && n >= 0 && n <= 100 ? n : null);
+    if (!aibom || typeof aibom !== 'object') {
+        return {
+            aiModels:         asCount(stats?.aiModels),
+            aiThreats:        asCount(stats?.aiThreats),
+            aiCritical:       asCount(stats?.aiCritical),
+            leastAgencyScore: asScore(stats?.leastAgencyScore),
+        };
+    }
+    const components = Array.isArray(aibom.components) ? aibom.components : [];
+    const threats    = Array.isArray(aibom.threats)    ? aibom.threats    : [];
+    return {
+        aiModels:   components.filter(c => ['model-weights', 'code-reference'].includes(c?.aiMetadata?.role)).length,
+        aiThreats:  threats.length,
+        aiCritical: threats.filter(t => String(t?.severity ?? '').toUpperCase() === 'CRITICAL').length,
+        leastAgencyScore: asScore(aibom.agentic?.boundaries?.leastAgencyScore),
+    };
+}
+
 async function executeIngestTx(client, orgId, appName, { version, commit, branch, cyclonedx, spdx, stats, aibom }) {
     await enforcePlanLimits(client, orgId, appName);
 
-    const cdxComponents   = (cyclonedx.components || []).filter(c => c.purl);
-    const cdxVulns        = cyclonedx.vulnerabilities || [];
-    const cdxVulnCount    = cdxVulns.length;
-    const cdxCriticalCount = cdxVulns.filter(v =>
-        v.ratings?.some(r => r.severity?.toUpperCase() === 'CRITICAL')
-    ).length;
+    const components      = dedupeComponents(cyclonedx.components);
+    const ai              = deriveAiSummary(aibom, stats);
+    // One count per (affected component, advisory), as the CLI counts and as the
+    // OSV recount counts stored rows. A repeated entry, or one without an id, adds nothing.
+    const pairs = new Map();   // ref \0 id -> critical?
+    for (const v of cyclonedx.vulnerabilities || []) {
+        if (typeof v?.id !== 'string' || !v.id) continue;
+        const critical = v.ratings?.some(r => r.severity?.toUpperCase() === 'CRITICAL') === true;
+        const refs = (v.affects || []).map(a => a?.ref).filter(r => typeof r === 'string');
+        for (const ref of refs.length ? refs : ['']) {
+            const key = `${ref}\u0000${v.id}`;
+            pairs.set(key, pairs.get(key) || critical);
+        }
+    }
+    const cdxVulnCount     = pairs.size;
+    const cdxCriticalCount = [...pairs.values()].filter(Boolean).length;
     const appRes = await client.query(
         `INSERT INTO applications (org_id, name)
          VALUES ($1, $2)
@@ -64,16 +138,16 @@ async function executeIngestTx(client, orgId, appName, { version, commit, branch
         [
             appId, orgId, version, commit, branch,
             cyclonedx, spdx || null, aibom || null,
-            cdxComponents.length,
+            components.length,
             cdxVulnCount,
             cdxCriticalCount,
             stats?.qualityScore ?? null,
             stats?.ecosystems ?? [],
             stats?.elapsedMs ?? null,
-            stats?.aiModels    ?? 0,
-            stats?.aiThreats   ?? 0,
-            stats?.aiCritical  ?? 0,
-            stats?.leastAgencyScore ?? null,
+            ai.aiModels,
+            ai.aiThreats,
+            ai.aiCritical,
+            ai.leastAgencyScore,
         ]
     );
     const sbomId = sbomRes.rows[0].id;
@@ -94,7 +168,7 @@ async function executeIngestTx(client, orgId, appName, { version, commit, branch
          WHERE app_latest_sboms.created_at <= EXCLUDED.created_at`,
         [
             appId, orgId, sbomId,
-            cdxComponents.length,
+            components.length,
             cdxVulnCount,
             cdxCriticalCount,
             stats?.qualityScore ?? null,
@@ -107,8 +181,7 @@ async function executeIngestTx(client, orgId, appName, { version, commit, branch
         cyclonedx.dependencies?.find(d => d.ref === rootPurl)?.dependsOn ?? []
     );
 
-    const components = cyclonedx.components.filter(c => c.purl);
-    if (!components.length) return { sbomId, purlToCompId: new Map(), appId };
+    if (!components.length) return { sbomId, purlToCompId: new Map(), appId, ai };
 
     const purls      = components.map(c => c.purl);
     const names      = components.map(c => c.name);
@@ -145,23 +218,7 @@ async function executeIngestTx(client, orgId, appName, { version, commit, branch
         );
     }
 
-    const vulnRows = [];
-    for (const v of (cyclonedx.vulnerabilities || [])) {
-        const osvId  = v.id;
-        const cveId  = v.advisories?.find(a => a.title?.startsWith('CVE-'))?.title
-                    || (osvId?.startsWith('CVE-') ? osvId : null);
-        const rating = v.ratings?.[0];
-        for (const affected of (v.affects || [])) {
-            const compId = purlToCompId.get(affected.ref);
-            if (!compId) continue;
-            vulnRows.push({
-                compId, osvId, cveId,
-                severity:  rating?.severity?.toUpperCase() ?? null,
-                cvssScore: rating?.score ?? null,
-                title:     v.description || null,
-            });
-        }
-    }
+    const vulnRows = buildVulnRows(cyclonedx.vulnerabilities, purlToCompId);
     if (vulnRows.length) {
         await client.query(
             `INSERT INTO vulnerabilities
@@ -180,7 +237,7 @@ async function executeIngestTx(client, orgId, appName, { version, commit, branch
         );
     }
 
-    return { sbomId, purlToCompId, appId };
+    return { sbomId, purlToCompId, appId, ai };
 }
 
-module.exports = { executeIngestTx, PlanLimitError };
+module.exports = { executeIngestTx, PlanLimitError, dedupeComponents, buildVulnRows, deriveAiSummary };

@@ -55,16 +55,17 @@ router.post('/api/v1/ingest', ingestLimiter, requireScope('sbom:ingest'), async 
     }
 
     try {
-        const { sbomId, purlToCompId, appId } = await db.tx((client) =>
+        const { sbomId, purlToCompId, appId, ai } = await db.tx((client) =>
             executeIngestTx(client, req.org.id, appName, { version, commit, branch, cyclonedx, spdx, stats, aibom })
         );
 
+        // What was stored (derived from the AI-BOM), not what the client claimed.
         res.status(201).json({
             sbomId,
-            aiModels:         stats?.aiModels         ?? 0,
-            aiThreats:        stats?.aiThreats         ?? 0,
-            aiCritical:       stats?.aiCritical        ?? 0,
-            leastAgencyScore: stats?.leastAgencyScore  ?? null,
+            aiModels:         ai.aiModels,
+            aiThreats:        ai.aiThreats,
+            aiCritical:       ai.aiCritical,
+            leastAgencyScore: ai.leastAgencyScore,
         });
 
         if (!cyclonedx.vulnerabilities?.length && purlToCompId.size > 0) {
