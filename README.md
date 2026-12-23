@@ -66,7 +66,7 @@ npx sbomix npm/cli    # any public GitHub repo, no clone needed (needs git)
   <img src="https://raw.githubusercontent.com/RunTimeAdmin/sbomix/main/assets/sbomix-demo.gif" alt="sbomix: from npm install to CycloneDX, SPDX, and AI-BOM in seconds" width="900" />
 </div>
 
-> **☁️ Prefer it hosted?** Skip the Postgres setup. [**sbomix.com**](https://sbomix.com) is the managed platform: a web dashboard, CVE blast-radius search across every repo, AI-BOM, and SBOM history. Free plan, paid from $19/mo with a 14-day trial. [**Get started free →**](https://api.sbomix.com/register)
+> **☁️ Prefer it hosted?** Skip the Postgres setup. [**sbomix.com**](https://sbomix.com) is the managed platform: a web dashboard, CVE blast-radius search across every repo, AI-BOM, and SBOM history. Free plan, paid from $49/mo with a 14-day trial. [**Get started free →**](https://api.sbomix.com/register)
 
 ---
 
@@ -492,6 +492,7 @@ On every pull request, SBOMix will:
 | `directory` | `.` | Directory to scan |
 | `aibom-format` | `json` | AI-BOM output format: `json` or `yaml` |
 | `profile` | `""` | `crypto-agent` — adds an Agent Trust Report (MCP tool surface, signing surface, known-bad match); PR comment shows a flag summary |
+| `resolve-maven` | `false` | Run `mvn dependency:list` for the full Maven graph. Runs Maven inside the checkout: leave off when scanning untrusted code, such as fork PRs |
 
 ### Action Outputs
 
@@ -538,7 +539,7 @@ When `api-url` and `api-key` are set, SBOMs are automatically pushed to your SBO
 | **Python** | `requirements.txt` | ⚠️ Direct only | Warns on missing transitives |
 | **Rust** | `Cargo.lock` | ✅ Full graph | SHA-256 checksums |
 | **Go** | `go.mod` + `go.sum` | ✅ Full graph | Direct/indirect detection |
-| **Java** | `pom.xml` | ✅ + `mvn` transitives | Resolves `${property}` vars |
+| **Java** | `pom.xml` | ✅ declared deps; `mvn` transitives with `--resolve-maven` | Resolves `${property}` vars |
 | **Java** | `gradle.lockfile` | ✅ Full graph | Requires `--write-locks` |
 | **.NET** | `packages.lock.json` | ✅ Full graph | SHA-512 hashes |
 | **Ruby** | `Gemfile.lock` | ✅ Full graph | SHA-1 checksums via Bundler |
@@ -807,7 +808,7 @@ SBOMix is a **lock-file-first** SBOM generator. This makes it fast and determini
 | **Container/image scanning** | Dockerfile static audit + base image CVE lookup via SBOM attestation (no Docker required). Does not walk running container layers or produce a full container SBOM. Use Trivy for full container image analysis. |
 | **Compiled binaries** | SBOMs are generated from lock files, not compiled output or vendored binaries. |
 | **No lock file → no SBOM** | `requirements.txt` produces direct-only output with a warning. Projects without any committed lock file are not supported. |
-| **Java (Maven)** | Transitive resolution requires `mvn` to be installed locally. Without it, direct deps only. |
+| **Java (Maven)** | Declared deps by default. `--resolve-maven` (Action: `resolve-maven: true`) runs `mvn dependency:list` for transitives. That runs Maven inside the scanned project, so only use it on code you trust. |
 | **Swift / Dart** | Flat resolved set only. No dependency graph available in the lock file format. |
 | **Gradle** | Requires `--write-locks` to produce `gradle.lockfile`. |
 | **.NET** | Requires `RestorePackagesWithLockFile=true` and a committed `packages.lock.json`. |

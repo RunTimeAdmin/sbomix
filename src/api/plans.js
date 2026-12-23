@@ -3,13 +3,14 @@
 // Plan limits and plan resolution. Kept apart from stripe.js so the scan worker,
 // which has no Stripe key, can enforce limits without building a Stripe client.
 
+// seats is 1 everywhere: an org is a single sign-in until multi-user orgs ship.
 const PLAN_LIMITS = {
     free:       { apps: 1,        scansPerMonth: 50,       seats: 1,        retentionDays: 7   },
     trial:      { apps: 10,       scansPerMonth: 500,      seats: 1,        retentionDays: 30  },
     starter:    { apps: 10,       scansPerMonth: 500,      seats: 1,        retentionDays: 30  },
-    team:       { apps: 50,       scansPerMonth: 5000,     seats: 5,        retentionDays: 180 },
-    business:   { apps: 250,      scansPerMonth: 25000,    seats: 20,       retentionDays: 365 },
-    enterprise: { apps: Infinity, scansPerMonth: Infinity, seats: Infinity, retentionDays: Infinity },
+    team:       { apps: 50,       scansPerMonth: 5000,     seats: 1,        retentionDays: 180 },
+    business:   { apps: 250,      scansPerMonth: 25000,    seats: 1,        retentionDays: 365 },
+    enterprise: { apps: Infinity, scansPerMonth: Infinity, seats: 1,        retentionDays: Infinity },
 };
 
 // Subscription states in which Stripe has stopped collecting payment. The
