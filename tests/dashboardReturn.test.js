@@ -45,7 +45,11 @@ test('coming back from another site opens the dashboard again instead of the log
     assert.ok(r.body.includes(`<script src="${SCRIPT}"></script>`), r.body);
     assert.equal(r.headers['cache-control'], 'no-store');
     assert.match(r.headers['content-security-policy'], /script-src 'self'(;|$)/);
+    assert.ok(r.body.includes('<a href="/dashboard">'), 'a way on if the script does not load');
     assert.equal(r.headers['x-frame-options'], 'SAMEORIGIN');
+    // Without this, a site that opened the dashboard in a popup could tell from
+    // window.opener whether the visitor is signed in.
+    assert.equal(r.headers['cross-origin-opener-policy'], 'same-origin');
     assert.equal((await get(SCRIPT)).status, 200);
 });
 

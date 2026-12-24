@@ -115,7 +115,7 @@ router.post('/api/v1/billing/checkout', requireScope('org:admin'), async (req, r
             // and become a second subscription nothing records, so it is ended here.
             // Cancelling would void the invoice too, but voiding it first fails if it
             // has just been paid, before a paid subscription is cancelled.
-            // An invoice in any other state is left alone, and so is its subscription.
+            // A draft or paid invoice is left alone, and so is its subscription.
             for (const s of subs.data) {
                 if (s.status !== 'incomplete') continue;
                 const inv = s.latest_invoice;
