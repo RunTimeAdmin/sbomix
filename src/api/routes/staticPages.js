@@ -22,9 +22,10 @@ const DASHBOARD_CSP =
 // The session cookie is SameSite=Strict, so a browser leaves it out when another
 // site opens the dashboard: Stripe after a payment or Manage billing, or a link in
 // webmail. This page opens it again from our own origin, which sends the cookie.
-// That second request is same-origin, so with no session it goes to /login.
+// That second request is same-origin, so with no session it goes to /login. The
+// link is for a browser where the script did not load.
 const DASHBOARD_RETURN = '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>SBOMix Dashboard</title>' +
-    '<script src="/js/dashboard-return.js"></script></head><body></body></html>';
+    '<script src="/js/dashboard-return.js"></script></head><body><a href="/dashboard">Open the dashboard</a></body></html>';
 
 router.get('/dashboard', async (req, res) => {
     try {
