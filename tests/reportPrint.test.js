@@ -31,3 +31,11 @@ test('the print button in the report window prints', () => {
     button.onclick();
     assert.strictEqual(prints, 1);
 });
+
+test('a blocked pop-up gets a message instead of an error', () => {
+    const fn = src.match(/function printReport\(\) \{[\s\S]*?\n\}/)[0];
+    const alerts = [];
+    vm.runInNewContext(`${fn}\nprintReport();`, { buildReport: () => '<html>', window: { open: () => null }, alert: (m) => alerts.push(m) });
+    assert.strictEqual(alerts.length, 1);
+    assert.match(alerts[0], /pop-ups/);
+});

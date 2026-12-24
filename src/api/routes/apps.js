@@ -9,6 +9,8 @@ const { buildAgentTrustReport, renderAgentTrustReportHTML } = require('../../age
 const appsRepo  = require('../repositories/appsRepo');
 const sbomsRepo = require('../repositories/sbomsRepo');
 const { parsePage, pageOf, PAGE_ERROR } = require('../pagination');
+const { isUuid }    = require('../uuid');
+const { explainLimiter } = require('../middleware/rateLimits');
 
 // Adapt a stored SBOM row (cyclonedx/aibom JSONB + a few sboms columns) into
 // the { cyclonedx, aiBom, components, stats } shape buildAgentTrustReport
@@ -143,6 +145,10 @@ router.get('/api/v1/apps/:name/agent-trust-report', requireScope('sbom:read'), a
 });
 
 router.get('/api/v1/apps/:name/diff', requireScope('sbom:read'), async (req, res) => {
+    const { from, to } = req.query;
+    if ((from && !isUuid(from)) || (to && !isUuid(to))) {
+        return res.status(400).json({ error: 'from and to must be SBOM ids (UUIDs)' });
+    }
     try {
         const app = await appsRepo.findByName(db, req.org.id, req.params.name);
         if (!app) return res.status(404).json({ error: 'App not found' });
@@ -193,7 +199,7 @@ router.get('/api/v1/apps/:name/diff', requireScope('sbom:read'), async (req, res
     }
 });
 
-router.post('/api/v1/apps/:name/explain', requireScope('sbom:read'), async (req, res) => {
+router.post('/api/v1/apps/:name/explain', requireScope('sbom:read'), explainLimiter, async (req, res) => {
     const explainReady = process.env.EXPLAIN_API_KEY ||
         (process.env.EXPLAIN_BASE_URL || '').includes('localhost') ||
         (process.env.EXPLAIN_BASE_URL || '').includes('127.0.0.1');

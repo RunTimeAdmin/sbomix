@@ -701,6 +701,7 @@ function downloadHTML() {
 function printReport() {
   const html = buildReport();
   const win = window.open('', '_blank');
+  if (!win) { alert('Your browser blocked the report window. Allow pop-ups for this site, then try again.'); return; }
   win.document.write(html);
   win.document.close();
   // The window inherits this page's CSP, which blocks the button's inline onclick.

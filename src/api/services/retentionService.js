@@ -31,6 +31,9 @@ function retentionDaysFor(org, now = new Date()) {
 // shortcut: runs inside the worker's poll loop, and scan_jobs.sbom_id has no index, so
 // each deleted SBOM scans scan_jobs. Upgrade (index, batches) once scan_jobs reaches
 // six figures or a run takes long enough to hold up queued scans.
+// shortcut: components and vulnerabilities belong to the org, not the SBOM, so rows
+// for packages no remaining SBOM lists stay behind (queries join through
+// sbom_components and never show them). Prune them once those tables grow large.
 async function pruneExpiredSboms(db, now = null) {
     const { rows: orgs } = await db.query(
         `SELECT o.id, o.plan, o.trial_ends_at, o.subscription_status

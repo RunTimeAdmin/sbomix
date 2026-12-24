@@ -13,9 +13,9 @@ const { claimNextScanJob, markScanDone, markScanFailed, recoverStaleJobs } = req
 const { executeIngestTx }       = require('../services/ingestService');
 const { sendScanCompleteEmail, sendVulnAlertIfNew } = require('../services/emailService');
 const { osvEnrichAsync }        = require('../services/postIngestAnalysis');
-const { parseGitHubTarget, cloneRepoAsync } = require('../../github');
+const { scanTarget, cloneRepoAsync } = require('../../github');
 const { runPipelineInThread }   = require('./pipelineThread');
-const { applyKEVAfterIngest }   = require('../../kev');
+const { applyKEVAfterIngest }   = require('../services/kevService');
 const { pruneExpiredSboms, retentionEnabled } = require('../services/retentionService');
 
 const WORKER_ID      = `worker-${crypto.randomBytes(4).toString('hex')}`;
@@ -40,7 +40,7 @@ async function runJob(job) {
     const timeoutHandle = setTimeout(() => ac.abort(), TIMEOUT_MS);
 
     try {
-        const target = parseGitHubTarget(repo + (ref ? `@${ref}` : ''));
+        const target = scanTarget(repo, ref);
         if (!target) throw new Error('Invalid repository format. Use owner/repo or owner/repo@branch.');
 
         const cloned = await cloneRepoAsync(target, { signal: ac.signal });

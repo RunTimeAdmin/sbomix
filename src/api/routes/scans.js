@@ -9,6 +9,7 @@ const { parseGitHubTarget, assertSafeRef } = require('../../github');
 const scanJobsRepo             = require('../repositories/scanJobsRepo');
 const orgsRepo                 = require('../repositories/orgsRepo');
 const { PLAN_LIMITS, resolveEffectivePlan } = require('../plans');
+const { isUuid }               = require('../uuid');
 
 const router = express.Router();
 
@@ -82,6 +83,7 @@ router.get('/api/v1/scan', requireScope('sbom:read'), async (req, res) => {
 });
 
 router.get('/api/v1/scan/:jobId', requireScope('sbom:read'), async (req, res) => {
+    if (!isUuid(req.params.jobId)) return res.status(404).json({ error: 'Job not found' });
     try {
         const job = await scanJobsRepo.findById(db, req.org.id, req.params.jobId);
         if (!job) return res.status(404).json({ error: 'Job not found' });

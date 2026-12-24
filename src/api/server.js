@@ -9,7 +9,7 @@ if (!process.env.HMAC_SECRET) {
 }
 
 const app  = require('./app');
-const { startKEVRefresh } = require('../kev');
+const { startKEVRefresh } = require('./services/kevService');
 const { startSessionCleanup } = require('./services/sessionService');
 
 const PORT = process.env.PORT || 3080;
