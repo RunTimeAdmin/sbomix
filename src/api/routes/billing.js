@@ -110,10 +110,11 @@ router.post('/api/v1/billing/checkout', requireScope('org:admin'), async (req, r
             if (subs.data.some(billing)) {
                 return res.status(409).json({ error: 'You already have a subscription, or one is still being set up. Open Manage billing to see it.' });
             }
-            // Expiring a checkout cancels its incomplete subscription. One left over
+            // Expiring a checkout ends its incomplete subscription. One left over
             // anyway could still be paid later through its invoice, outside Checkout,
-            // and become a second subscription nothing records. So void the invoice
-            // first (cancelling alone leaves it payable), then cancel the subscription.
+            // and become a second subscription nothing records, so it is ended here.
+            // Cancelling would void the invoice too, but voiding it first fails if it
+            // has just been paid, before a paid subscription is cancelled.
             // An invoice in any other state is left alone, and so is its subscription.
             for (const s of subs.data) {
                 if (s.status !== 'incomplete') continue;
