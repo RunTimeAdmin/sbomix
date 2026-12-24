@@ -119,3 +119,30 @@ test('a failed email does not undo the event: it is sent after the change is sav
         mailer = real;
     }
 });
+
+test('a checkout whose org vanished mid-event rolls the claim back, and the retry cancels the subscription', async (t) => {
+    if (!dbAvailable) return t.skip('Postgres unavailable');
+    const ghostOrg = crypto.randomUUID();
+    const session  = { mode: 'subscription', payment_status: 'paid', subscription: `sub_ghost_${tag}`,
+        customer: 'cus_ghost', metadata: { org_id: ghostOrg } };
+    const cancelled = [];
+    stripe.subscriptions.cancel = async (id) => { cancelled.push(id); return { id, status: 'canceled' }; };
+
+    // The check before the transaction still sees the org; the write inside it does not.
+    const realQuery = db.query;
+    db.query = (sql, params) => /SELECT 1 FROM organizations/.test(sql) ? Promise.resolve({ rows: [{}], rowCount: 1 }) : realQuery.call(db, sql, params);
+    let first;
+    try {
+        first = await deliver('checkout.session.completed', session, '_ghost');
+    } finally {
+        db.query = realQuery;
+    }
+    assert.strictEqual(first.status, 500);
+    assert.strictEqual(await claimed(first.id), false, 'the claim must roll back so Stripe retries');
+    assert.deepStrictEqual(cancelled, []);
+
+    const retry = await deliver('checkout.session.completed', session, '_ghost');
+    assert.strictEqual(retry.status, 200);
+    assert.strictEqual(await claimed(retry.id), true);
+    assert.deepStrictEqual(cancelled, [session.subscription]);
+});

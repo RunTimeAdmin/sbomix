@@ -209,3 +209,55 @@ test('a handler error is a 500, so Stripe retries the event', async () => {
         stripe.subscriptions.retrieve = realRetrieve;
     }
 });
+
+// Paid, then deleted the account before this event arrived.
+async function withDeletedOrg({ orgExists = false, updateMatches = true, cancel }, fn) {
+    const realQuery = db.query, realCancel = stripe.subscriptions.cancel;
+    const cancelled = [];
+    db.query = async (sql, params) => {
+        queries.push({ sql, params });
+        if (isPrecheck(sql)) return { rows: [], rowCount: 0 };
+        if (/SELECT 1 FROM organizations/.test(sql)) return { rows: [], rowCount: orgExists ? 1 : 0 };
+        if (/SET plan = \$1/.test(sql)) return { rows: [], rowCount: updateMatches ? 1 : 0 };
+        return { rows: [], rowCount: 1 };
+    };
+    stripe.subscriptions.cancel = async (id) => { cancelled.push(id); return cancel ? cancel(id) : { id, status: 'canceled' }; };
+    try {
+        return { status: await fn(), cancelled };
+    } finally {
+        db.query = realQuery;
+        stripe.subscriptions.cancel = realCancel;
+    }
+}
+
+const claims = () => queries.filter((q) => /INSERT INTO stripe_events/.test(q.sql)).length;
+
+test('a paid checkout for an org deleted since paying cancels the subscription and writes no plan', async () => {
+    for (const type of ['checkout.session.completed', 'checkout.session.async_payment_succeeded']) {
+        queries = [];
+        const { status, cancelled } = await withDeletedOrg({}, () => send(type, { payment_status: 'paid' }));
+        assert.strictEqual(status, 200, type);
+        assert.deepStrictEqual(cancelled, ['sub_1'], type);
+        assert.strictEqual(planUpdates().length, 0, type);
+    }
+});
+
+test('a checkout without our org_id (made outside the app) is never cancelled', async () => {
+    const { status, cancelled } = await withDeletedOrg({}, () => send('checkout.session.completed', { payment_status: 'paid', metadata: {} }));
+    assert.strictEqual(status, 200);
+    assert.deepStrictEqual(cancelled, []);
+});
+
+test('if Stripe cannot cancel it, the event is not claimed, so Stripe retries', async () => {
+    const down = async () => { throw Object.assign(new Error('stripe down'), { code: 'api_connection_error' }); };
+    const { status } = await withDeletedOrg({ cancel: down }, () => send('checkout.session.completed', { payment_status: 'paid' }));
+    assert.strictEqual(status, 500);
+    assert.strictEqual(claims(), 0);
+});
+
+test('an org deleted between the check and the write fails the event, so the retry cancels it', async () => {
+    const { status, cancelled } = await withDeletedOrg({ orgExists: true, updateMatches: false },
+        () => send('checkout.session.completed', { payment_status: 'paid' }));
+    assert.strictEqual(status, 500);
+    assert.deepStrictEqual(cancelled, []);
+});

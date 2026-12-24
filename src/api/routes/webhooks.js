@@ -2,7 +2,7 @@
 
 const express = require('express');
 const db      = require('../db');
-const { stripe, priceIdToPlan } = require('../stripe');
+const { stripe, priceIdToPlan, cancelSubscriptionNow } = require('../stripe');
 const { sendEmail, esc } = require('../services/emailService');
 
 const router = express.Router();
@@ -101,9 +101,19 @@ async function prepareEvent(event) {
     const obj = event.data.object;
     switch (event.type) {
         case 'checkout.session.completed':
-        case 'checkout.session.async_payment_succeeded':
+        case 'checkout.session.async_payment_succeeded': {
             if (obj.mode !== 'subscription' || !obj.subscription || !checkoutIsPaid(obj)) return {};
+            // The account can be deleted after paying and before this event. Its new
+            // subscription would then bill an account that no longer exists, so cancel
+            // it here: if Stripe fails, the 500 brings a retry. A checkout without our
+            // org_id (made outside the app) is never touched.
+            const orgId = obj.metadata?.org_id;
+            if (orgId && !(await db.query('SELECT 1 FROM organizations WHERE id = $1', [orgId])).rowCount) {
+                await cancelSubscriptionNow(obj.subscription);
+                return { orgGone: true };
+            }
             return { sub: await stripe.subscriptions.retrieve(obj.subscription) };
+        }
         case 'customer.subscription.updated':
             return { sub: await stripe.subscriptions.retrieve(obj.id) };
         case 'invoice.payment_succeeded':
@@ -131,17 +141,23 @@ async function applyEvent(event, prepared, q) {
             const subId  = session.subscription;
             const custId = session.customer;
             if (!orgId || !subId) break;
+            if (prepared.orgGone) {
+                console.log(`[stripe] ${event.type} org=${orgId} was deleted, subscription ${subId} cancelled`);
+                break;
+            }
 
             const sub  = prepared.sub;
             const plan = priceIdToPlan(sub.items.data[0]?.price?.id) || 'starter';
 
-            await q(
+            const updated = await q(
                 `UPDATE organizations
                  SET plan = $1, stripe_customer_id = $2, stripe_subscription_id = $3,
                      subscription_status = $4, current_period_end = to_timestamp($5)
                  WHERE id = $6`,
                 [plan, custId, subId, sub.status, sub.current_period_end, orgId]
             );
+            // Deleted since the check before the transaction: roll back, and the retry cancels it.
+            if (!updated.rowCount) throw new Error(`org ${orgId} not found for ${event.type}`);
             console.log(`[stripe] ${event.type} org=${orgId} plan=${plan}`);
             break;
         }
