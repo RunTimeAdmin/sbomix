@@ -84,7 +84,9 @@ jobs:
         run: psql "$DATABASE_URL" -f src/api/schema.sql
 
       - name: Run integration tests
-        run: node --test tests/integration.test.js tests/webhooksDb.test.js tests/retention.test.js tests/orgDeleteDb.test.js
+        # One file at a time: integration.test.js runs the legacy key backfill over
+        # every org, so another file deleting its own test org mid-insert fails it.
+        run: node --test --test-concurrency=1 tests/integration.test.js tests/webhooksDb.test.js tests/retention.test.js tests/orgDeleteDb.test.js
 
   lint:
     name: Lint
