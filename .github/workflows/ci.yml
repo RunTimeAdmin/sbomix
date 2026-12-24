@@ -84,7 +84,7 @@ jobs:
         run: psql "$DATABASE_URL" -f src/api/schema.sql
 
       - name: Run integration tests
-        run: node --test tests/integration.test.js tests/webhooksDb.test.js tests/retention.test.js
+        run: node --test tests/integration.test.js tests/webhooksDb.test.js tests/retention.test.js tests/orgDeleteDb.test.js
 
   lint:
     name: Lint

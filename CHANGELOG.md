@@ -17,7 +17,7 @@ Changes to the sbomix CLI, the GitHub Action and the self-hosted API.
 ### Fixed
 
 - Self-hosted API: the API docs page loads Swagger UI 5.36.0 by exact version with Subresource Integrity hashes. It used to load whatever `swagger-ui-dist@5` resolved to, unchecked, on the same origin as the dashboard.
-- Hosted API: deleting an account cancels its subscription in Stripe first. Before, the account was deleted and the card went on being charged. If Stripe can't cancel it, nothing is deleted and the dashboard says so. A checkout that completes after its account was deleted has its new subscription cancelled too.
+- Hosted API: deleting an account cancels every subscription Stripe holds for it first. Before, the account was deleted and the card went on being charged. If Stripe can't cancel it, nothing is deleted and the dashboard says so. A checkout that completes after its account was deleted has its new subscription cancelled too.
 - Dashboard: deleting an account no longer reports a failure after it worked, and Sign out returns to the login page.
 
 ## 2.1.0 (2026-12-23)

@@ -12,6 +12,7 @@ const crypto = require('node:crypto');
 
 process.env.STRIPE_SECRET_KEY     = process.env.STRIPE_SECRET_KEY || 'sk_test_placeholder';   // the client is stubbed below
 process.env.STRIPE_WEBHOOK_SECRET = 'whsec_test';
+process.env.STRIPE_PRICE_TEAM_MONTHLY = 'price_team_test';   // one of our prices
 
 const db = require('../src/api/db');
 const { stripe } = require('../src/api/stripe');
@@ -127,6 +128,7 @@ test('a checkout whose org vanished mid-event rolls the claim back, and the retr
         customer: 'cus_ghost', metadata: { org_id: ghostOrg } };
     const cancelled = [];
     stripe.subscriptions.cancel = async (id) => { cancelled.push(id); return { id, status: 'canceled' }; };
+    retrieved = { items: { data: [{ price: { id: 'price_team_test' } }] } };
 
     // The check before the transaction still sees the org; the write inside it does not.
     const realQuery = db.query;
@@ -145,4 +147,5 @@ test('a checkout whose org vanished mid-event rolls the claim back, and the retr
     assert.strictEqual(retry.status, 200);
     assert.strictEqual(await claimed(retry.id), true);
     assert.deepStrictEqual(cancelled, [session.subscription]);
+    retrieved = {};
 });

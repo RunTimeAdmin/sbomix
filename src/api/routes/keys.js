@@ -5,7 +5,7 @@ const db      = require('../db');
 const { requireScope, hashApiKey, generateApiKey } = require('../middleware/auth');
 const keysRepo = require('../repositories/keysRepo');
 const orgsRepo = require('../repositories/orgsRepo');
-const { stripe, cancelSubscriptionNow } = require('../stripe');
+const { stripe, cancelOrgSubscriptions } = require('../stripe');
 const { clearCookieHeader } = require('../services/sessionService');
 
 const router = express.Router();
@@ -94,27 +94,31 @@ router.delete('/api/v1/account', requireScope('org:admin'), async (req, res) => 
     if (req.body.confirm !== 'delete my account') {
         return res.status(400).json({ error: 'Set confirm to "delete my account" to proceed' });
     }
+    const deleted = () => { res.setHeader('Set-Cookie', clearCookieHeader()); res.status(204).end(); };
     try {
         // Cancel first. Once the org is gone nobody can reach Manage billing,
-        // and Stripe would go on charging the card.
-        const { rows } = await db.query(
-            `SELECT stripe_subscription_id FROM organizations WHERE id = $1`, [req.org.id]
-        );
-        const subId = rows[0]?.stripe_subscription_id;
-        if (subId) {
-            if (!stripe) {
+        // and Stripe would go on charging the card. The delete only goes through
+        // while the stored subscription is the one just handled: a checkout
+        // webhook landing in between sends us round again.
+        for (let attempt = 0; attempt < 3; attempt++) {
+            const { rows } = await db.query(
+                `SELECT stripe_subscription_id FROM organizations WHERE id = $1`, [req.org.id]
+            );
+            if (!rows.length) return deleted();   // a parallel request got there first
+            const subId = rows[0].stripe_subscription_id;
+            if (stripe) {
+                try {
+                    await cancelOrgSubscriptions(req.org.id, subId);
+                } catch (err) {
+                    console.error('[account/delete] subscription cancel failed:', err.message);
+                    return res.status(502).json({ error: 'Your subscription could not be cancelled, so nothing was deleted. Try again in a few minutes.' });
+                }
+            } else if (subId) {
                 return res.status(503).json({ error: 'Billing is not configured, so your subscription cannot be cancelled. Nothing was deleted.' });
             }
-            try {
-                await cancelSubscriptionNow(subId);
-            } catch (err) {
-                console.error('[account/delete] subscription cancel failed:', err.message);
-                return res.status(502).json({ error: 'Your subscription could not be cancelled, so nothing was deleted. Try again in a few minutes.' });
-            }
+            if (await orgsRepo.deleteOrgIfSubscription(db, req.org.id, subId)) return deleted();
         }
-        await orgsRepo.deleteOrg(db, req.org.id);
-        res.setHeader('Set-Cookie', clearCookieHeader());
-        res.status(204).end();
+        res.status(409).json({ error: 'Your billing changed while the account was being deleted, so nothing was deleted. Try again.' });
     } catch (err) {
         console.error('[account/delete]', err.message);
         res.status(500).json({ error: 'Internal server error' });

@@ -9,6 +9,7 @@ const http   = require('node:http');
 
 process.env.STRIPE_SECRET_KEY     = 'sk_test_placeholder';   // never used: the client is stubbed below
 process.env.STRIPE_WEBHOOK_SECRET = 'whsec_test';
+process.env.STRIPE_PRICE_TEAM_MONTHLY = 'price_team_test';   // one of our prices; the stub's price_x is not
 
 const db = require('../src/api/db');
 const { stripe } = require('../src/api/stripe');
@@ -211,8 +212,11 @@ test('a handler error is a 500, so Stripe retries the event', async () => {
 });
 
 // Paid, then deleted the account before this event arrived.
-async function withDeletedOrg({ orgExists = false, updateMatches = true, cancel }, fn) {
-    const realQuery = db.query, realCancel = stripe.subscriptions.cancel;
+async function withDeletedOrg({ orgExists = false, updateMatches = true, cancel, price = 'price_team_test' }, fn) {
+    const realQuery = db.query, realCancel = stripe.subscriptions.cancel, realRetrieve = stripe.subscriptions.retrieve;
+    stripe.subscriptions.retrieve = async (id) => ({
+        id, status: 'active', current_period_end: 1_900_000_000, items: { data: [{ price: { id: price } }] },
+    });
     const cancelled = [];
     db.query = async (sql, params) => {
         queries.push({ sql, params });
@@ -227,6 +231,7 @@ async function withDeletedOrg({ orgExists = false, updateMatches = true, cancel 
     } finally {
         db.query = realQuery;
         stripe.subscriptions.cancel = realCancel;
+        stripe.subscriptions.retrieve = realRetrieve;
     }
 }
 
@@ -242,10 +247,15 @@ test('a paid checkout for an org deleted since paying cancels the subscription a
     }
 });
 
-test('a checkout without our org_id (made outside the app) is never cancelled', async () => {
-    const { status, cancelled } = await withDeletedOrg({}, () => send('checkout.session.completed', { payment_status: 'paid', metadata: {} }));
-    assert.strictEqual(status, 200);
-    assert.deepStrictEqual(cancelled, []);
+test('a checkout without our org_id, or for a price that is not ours, is never cancelled', async () => {
+    const noOrg = await withDeletedOrg({}, () => send('checkout.session.completed', { payment_status: 'paid', metadata: {} }));
+    assert.strictEqual(noOrg.status, 200);
+    assert.deepStrictEqual(noOrg.cancelled, []);
+
+    const otherPrice = await withDeletedOrg({ price: 'price_someone_else' }, () => send('checkout.session.completed', { payment_status: 'paid' }));
+    assert.strictEqual(otherPrice.status, 200);
+    assert.deepStrictEqual(otherPrice.cancelled, []);
+    assert.strictEqual(planUpdates().length, 0);
 });
 
 test('if Stripe cannot cancel it, the event is not claimed, so Stripe retries', async () => {
