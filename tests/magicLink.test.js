@@ -61,6 +61,7 @@ test('opening the link shows a confirm page and does not sign in or use the toke
     assert.strictEqual(r.status, 200);
     assert.match(html, /<form method="post" action="\/auth">/);
     assert.match(html, /Acme &lt;script&gt;x&lt;\/script&gt;/, 'org name escaped');
+    assert.match(html, /<script src="\/js\/auth\.js"><\/script>/, 'token leaves the address bar');
     assert.ok(nonce, 'form carries the confirm value');
     assert.match(cookie, new RegExp(`^sbomix_login=${nonce}; HttpOnly; SameSite=Strict; Path=/auth; Max-Age=900`));
     assert.doesNotMatch(cookie, /sbomix_session/);

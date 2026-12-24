@@ -24,12 +24,12 @@ module.exports = [
     },
     {
         files: ['**/*.js'],
-        ignores: ['src/api/dashboard.js'],
+        ignores: ['src/api/dashboard.js', 'src/api/js/**'],
         languageOptions: { globals: globals.node },
     },
     {
-        // Browser script served to the dashboard: browser globals, no Node.
-        files: ['src/api/dashboard.js'],
+        // Browser scripts served to the dashboard and the other pages: browser globals, no Node.
+        files: ['src/api/dashboard.js', 'src/api/js/**/*.js'],
         languageOptions: { sourceType: 'script', globals: globals.browser },
     },
 ];

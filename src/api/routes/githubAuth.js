@@ -186,7 +186,7 @@ router.get('/auth/github/callback', async (req, res) => {
         // Strip GitHub params from URL before landing on dashboard
         res.send(
             '<!DOCTYPE html><html><head><meta charset="utf-8">' +
-            '<script>history.replaceState(null,"","/auth");window.location.replace("/dashboard");</script>' +
+            '<script src="/js/github-done.js"></script>' +
             '</head><body></body></html>',
         );
     } catch (err) {

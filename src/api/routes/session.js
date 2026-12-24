@@ -81,7 +81,7 @@ router.get('/auth', authLimiter, async (req, res) => {
         res.send(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Sign in to SBOMix</title>
-<script>history.replaceState(null,"","/auth");</script>
+<script src="/js/auth.js"></script>
 <style>
 body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#0d1117;color:#e6edf3;margin:0;padding:64px 20px}
 main{max-width:420px;margin:0 auto}
