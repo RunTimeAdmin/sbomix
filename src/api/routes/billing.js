@@ -3,7 +3,7 @@
 const express = require('express');
 const db      = require('../db');
 const { requireScope }         = require('../middleware/auth');
-const { stripe, priceIdToPlan, ENDED, PLAN_LIMITS, resolveEffectivePlan } = require('../stripe');
+const { stripe, priceIdToPlan, ENDED, cancelSubscriptionNow, PLAN_LIMITS, resolveEffectivePlan } = require('../stripe');
 
 const router = express.Router();
 
@@ -93,9 +93,9 @@ router.post('/api/v1/billing/checkout', requireScope('org:admin'), async (req, r
         // are closed first; one paid before that, or one not stored yet (a bank debit
         // still settling, or a late webhook), shows up among the customer's
         // subscriptions. An incomplete one only counts while its first payment is
-        // processing: a declined or abandoned payment charges nothing, and Stripe
-        // expires it within a day. (A first checkout starts a trial, and the webhook
-        // cancels a second one before it charges anything.)
+        // processing: one whose payment was declined or abandoned has charged
+        // nothing, and is cleared below. (A first checkout starts a trial, and the
+        // webhook cancels a second one before it charges anything.)
         if (org.stripe_customer_id) {
             const open = await stripe.checkout.sessions.list({ customer: org.stripe_customer_id, status: 'open', limit: 100 });
             for (const s of open.data) await stripe.checkout.sessions.expire(s.id);
@@ -106,6 +106,15 @@ router.post('/api/v1/billing/checkout', requireScope('org:admin'), async (req, r
                 && (s.status !== 'incomplete' || s.latest_invoice?.payment_intent?.status === 'processing');
             if (subs.data.some(billing)) {
                 return res.status(409).json({ error: 'You already have a subscription, or one is still being set up. Open Manage billing to see it.' });
+            }
+            // Expiring a checkout cancels its incomplete subscription. One left over
+            // anyway could still be paid later through its invoice, outside Checkout,
+            // and become a second subscription nothing records. So void the invoice
+            // first (cancelling alone leaves it payable), then cancel the subscription.
+            for (const s of subs.data) {
+                if (s.status !== 'incomplete') continue;
+                if (s.latest_invoice?.status === 'open') await voidOpenInvoice(s.latest_invoice.id);
+                await cancelSubscriptionNow(s.id);
             }
         }
 
@@ -135,6 +144,17 @@ router.post('/api/v1/billing/checkout', requireScope('org:admin'), async (req, r
         res.status(500).json({ error: 'Failed to create checkout session' });
     }
 });
+
+// Voids an invoice that is still open. One Stripe already voided counts as
+// done; any other failure throws (it may have just been paid), so the caller
+// opens no checkout.
+async function voidOpenInvoice(invoiceId) {
+    try {
+        await stripe.invoices.voidInvoice(invoiceId);
+    } catch (err) {
+        if ((await stripe.invoices.retrieve(invoiceId)).status !== 'void') throw err;
+    }
+}
 
 router.post('/api/v1/billing/portal', requireScope('org:admin'), async (req, res) => {
     if (!process.env.STRIPE_SECRET_KEY) {

@@ -16,6 +16,7 @@ const express = require('../src/api/node_modules/express');
 const billing = require('../src/api/routes/billing');
 
 let server, base, org, sessions, openSessions = [], listed = [], expired = [], customerSubs = [], subLists = [], expiredAtSubList = [];
+let stripeCalls = [], invoiceNow = 'void';   // invoiceNow: what retrieving an invoice reports after a failed void
 
 const terms = () => billing.renewalTerms('price_team_test', !!org.stripe_customer_id);
 
@@ -29,6 +30,9 @@ before(async () => {
     stripe.checkout.sessions.list   = async (params) => { listed.push(params); return { data: openSessions }; };
     stripe.checkout.sessions.expire = async (id) => { expired.push(id); return { id, status: 'expired' }; };
     stripe.subscriptions.list = async (params) => { subLists.push(params); expiredAtSubList.push(expired.length); return { data: customerSubs }; };
+    stripe.subscriptions.cancel = async (id) => { stripeCalls.push(['cancel', id]); return { id, status: 'canceled' }; };
+    stripe.invoices.voidInvoice = async (id) => { stripeCalls.push(['void', id]); return { id, status: 'void' }; };
+    stripe.invoices.retrieve    = async (id) => ({ id, status: invoiceNow });
 
     const app = express();
     app.use(express.json());
@@ -116,15 +120,95 @@ test('a returning customer with a paid checkout not stored yet cannot start anot
     customerSubs = [];
 });
 
+const declined = (id, status = 'open') => ({ id, status, payment_intent: { status: 'requires_payment_method' } });
+
 test('ended subscriptions, and an incomplete one whose payment failed, do not block a returning customer', async () => {
     org = { email: 'o@example.com', stripe_customer_id: 'cus_returning' };
     customerSubs = [
         { id: 'sub_a', status: 'canceled' },
         { id: 'sub_b', status: 'incomplete_expired' },
-        { id: 'sub_c', status: 'incomplete', latest_invoice: { payment_intent: { status: 'requires_payment_method' } } },
+        { id: 'sub_c', status: 'incomplete', latest_invoice: declined('in_c') },
         { id: 'sub_d', status: 'incomplete', latest_invoice: null },
+        { id: 'sub_e', status: 'incomplete', latest_invoice: { id: 'in_e', status: 'open', payment_intent: { status: 'requires_action' } } },
     ];
+    stripeCalls = [];
     await checkout();
+    // Each leftover incomplete subscription has its open invoice voided first, so
+    // it can't be paid later outside Checkout, and is then cancelled.
+    assert.deepStrictEqual(stripeCalls, [
+        ['void', 'in_c'], ['cancel', 'sub_c'], ['cancel', 'sub_d'], ['void', 'in_e'], ['cancel', 'sub_e'],
+    ]);
+    customerSubs = [];
+});
+
+test('an invoice that is no longer open is not voided again', async () => {
+    org = { email: 'o@example.com', stripe_customer_id: 'cus_returning' };
+    customerSubs = [{ id: 'sub_c', status: 'incomplete', latest_invoice: declined('in_c', 'void') }];
+    stripeCalls = [];
+    await checkout();
+    assert.deepStrictEqual(stripeCalls, [['cancel', 'sub_c']]);
+    customerSubs = [];
+});
+
+async function checkoutStatus() {
+    sessions = [];
+    const r = await fetch(`${base}/api/v1/billing/checkout`, {
+        method: 'POST',
+        headers: { authorization: 'Bearer test-key', 'content-type': 'application/json' },
+        body: JSON.stringify({ priceId: 'price_team_test', agreed_terms: terms() }),
+    });
+    return r.status;
+}
+
+test('a void that fails because Stripe already voided the invoice still opens the checkout', async () => {
+    org = { email: 'o@example.com', stripe_customer_id: 'cus_returning' };
+    customerSubs = [{ id: 'sub_c', status: 'incomplete', latest_invoice: declined('in_c') }];
+    const realVoid = stripe.invoices.voidInvoice;
+    stripe.invoices.voidInvoice = async () => { throw Object.assign(new Error('invoice is not open'), { code: 'invoice_not_editable' }); };
+    invoiceNow = 'void';
+    stripeCalls = [];
+    try {
+        assert.strictEqual(await checkoutStatus(), 200);
+        assert.deepStrictEqual(stripeCalls, [['cancel', 'sub_c']]);
+        assert.strictEqual(sessions.length, 1);
+    } finally {
+        stripe.invoices.voidInvoice = realVoid;
+        customerSubs = [];
+    }
+});
+
+test('an invoice paid meanwhile, or a cancel that fails, opens no checkout and cancels nothing paid', async () => {
+    org = { email: 'o@example.com', stripe_customer_id: 'cus_returning' };
+    customerSubs = [{ id: 'sub_c', status: 'incomplete', latest_invoice: declined('in_c') }];
+    const realVoid = stripe.invoices.voidInvoice, realCancel = stripe.subscriptions.cancel, realRetrieve = stripe.subscriptions.retrieve;
+    try {
+        stripe.invoices.voidInvoice = async () => { throw Object.assign(new Error('invoice is not open'), { code: 'invoice_not_editable' }); };
+        invoiceNow = 'paid';
+        stripeCalls = [];
+        assert.strictEqual(await checkoutStatus(), 500);
+        assert.deepStrictEqual(stripeCalls, [], 'a subscription whose invoice was just paid must not be cancelled');
+        assert.strictEqual(sessions.length, 0);
+
+        stripe.invoices.voidInvoice = realVoid;
+        stripe.subscriptions.cancel = async () => { throw Object.assign(new Error('stripe down'), { code: 'api_connection_error' }); };
+        stripe.subscriptions.retrieve = async (id) => ({ id, status: 'incomplete' });
+        assert.strictEqual(await checkoutStatus(), 500);
+        assert.strictEqual(sessions.length, 0);
+    } finally {
+        stripe.invoices.voidInvoice = realVoid;
+        stripe.subscriptions.cancel = realCancel;
+        stripe.subscriptions.retrieve = realRetrieve;
+        invoiceNow = 'void';
+        customerSubs = [];
+    }
+});
+
+test('with a live subscription, nothing is voided or cancelled', async () => {
+    org = { email: 'o@example.com', stripe_customer_id: 'cus_returning' };
+    customerSubs = [{ id: 'sub_live', status: 'active' }, { id: 'sub_c', status: 'incomplete', latest_invoice: declined('in_c') }];
+    stripeCalls = [];
+    assert.strictEqual(await checkoutStatus(), 409);
+    assert.deepStrictEqual(stripeCalls, []);
     customerSubs = [];
 });
 
