@@ -89,18 +89,24 @@ router.post('/api/v1/billing/checkout', requireScope('org:admin'), async (req, r
         const appUrl = process.env.APP_URL || 'https://api.sbomix.com';
 
         // A returning customer is charged at once, so a second checkout paid before
-        // the first one's subscription is stored would charge twice. A paid one not
-        // stored yet (a bank debit still settling, or a late webhook) shows up among
-        // the customer's subscriptions; an unpaid one is still open, so it is closed.
-        // (A first checkout starts a trial, and the webhook cancels a second one
-        // before it charges anything.)
+        // the first one's subscription is stored would charge twice. Open checkouts
+        // are closed first; one paid before that, or one not stored yet (a bank debit
+        // still settling, or a late webhook), shows up among the customer's
+        // subscriptions. An incomplete one only counts while its first payment is
+        // processing: a declined or abandoned payment charges nothing, and Stripe
+        // expires it within a day. (A first checkout starts a trial, and the webhook
+        // cancels a second one before it charges anything.)
         if (org.stripe_customer_id) {
-            const subs = await stripe.subscriptions.list({ customer: org.stripe_customer_id, status: 'all', limit: 100 });
-            if (subs.data.some((s) => !ENDED.has(s.status))) {
-                return res.status(409).json({ error: 'You already have a subscription, or one is still being set up. Open Manage billing to see it.' });
-            }
             const open = await stripe.checkout.sessions.list({ customer: org.stripe_customer_id, status: 'open', limit: 100 });
             for (const s of open.data) await stripe.checkout.sessions.expire(s.id);
+            const subs = await stripe.subscriptions.list({
+                customer: org.stripe_customer_id, status: 'all', limit: 100, expand: ['data.latest_invoice.payment_intent'],
+            });
+            const billing = (s) => !ENDED.has(s.status)
+                && (s.status !== 'incomplete' || s.latest_invoice?.payment_intent?.status === 'processing');
+            if (subs.data.some(billing)) {
+                return res.status(409).json({ error: 'You already have a subscription, or one is still being set up. Open Manage billing to see it.' });
+            }
         }
 
         const session = await stripe.checkout.sessions.create({

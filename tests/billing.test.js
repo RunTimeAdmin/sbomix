@@ -15,7 +15,7 @@ const { stripe, resolveEffectivePlan } = require('../src/api/stripe');
 const express = require('../src/api/node_modules/express');
 const billing = require('../src/api/routes/billing');
 
-let server, base, org, sessions, openSessions = [], listed = [], expired = [], customerSubs = [], subLists = [];
+let server, base, org, sessions, openSessions = [], listed = [], expired = [], customerSubs = [], subLists = [], expiredAtSubList = [];
 
 const terms = () => billing.renewalTerms('price_team_test', !!org.stripe_customer_id);
 
@@ -28,7 +28,7 @@ before(async () => {
     stripe.checkout.sessions.create = async (params) => { sessions.push(params); return { url: 'https://checkout.test/s' }; };
     stripe.checkout.sessions.list   = async (params) => { listed.push(params); return { data: openSessions }; };
     stripe.checkout.sessions.expire = async (id) => { expired.push(id); return { id, status: 'expired' }; };
-    stripe.subscriptions.list = async (params) => { subLists.push(params); return { data: customerSubs }; };
+    stripe.subscriptions.list = async (params) => { subLists.push(params); expiredAtSubList.push(expired.length); return { data: customerSubs }; };
 
     const app = express();
     app.use(express.json());
@@ -81,10 +81,11 @@ test('an org that has checked out before gets no second trial', async () => {
 test('a returning customer\'s other open checkouts are expired before a new one opens', async () => {
     org = { email: 'o@example.com', stripe_customer_id: 'cus_returning' };
     openSessions = [{ id: 'cs_tab1' }, { id: 'cs_tab2' }];
-    listed = []; expired = [];
+    listed = []; expired = []; expiredAtSubList = [];
     await checkout();
     assert.deepStrictEqual(listed, [{ customer: 'cus_returning', status: 'open', limit: 100 }]);
     assert.deepStrictEqual(expired, ['cs_tab1', 'cs_tab2']);
+    assert.deepStrictEqual(expiredAtSubList, [2], 'subscriptions are listed after the open checkouts are closed');
     openSessions = [];
 });
 
@@ -98,8 +99,9 @@ test('a first checkout has no Stripe customer yet, so there is nothing to expire
 
 test('a returning customer with a paid checkout not stored yet cannot start another', async () => {
     org = { email: 'o@example.com', stripe_customer_id: 'cus_returning' };
-    for (const status of ['active', 'trialing', 'incomplete', 'past_due']) {
-        customerSubs = [{ id: 'sub_old', status: 'canceled' }, { id: 'sub_settling', status }];
+    const processing = { payment_intent: { status: 'processing' } };
+    for (const [status, latest_invoice] of [['active'], ['trialing'], ['past_due'], ['incomplete', processing]]) {
+        customerSubs = [{ id: 'sub_old', status: 'canceled' }, { id: 'sub_settling', status, latest_invoice }];
         sessions = []; subLists = [];
         const r = await fetch(`${base}/api/v1/billing/checkout`, {
             method: 'POST',
@@ -108,15 +110,20 @@ test('a returning customer with a paid checkout not stored yet cannot start anot
         });
         assert.strictEqual(r.status, 409, status);
         assert.match((await r.json()).error, /still being set up/);
-        assert.deepStrictEqual(subLists, [{ customer: 'cus_returning', status: 'all', limit: 100 }]);
+        assert.deepStrictEqual(subLists, [{ customer: 'cus_returning', status: 'all', limit: 100, expand: ['data.latest_invoice.payment_intent'] }]);
         assert.strictEqual(sessions.length, 0, status);
     }
     customerSubs = [];
 });
 
-test('subscriptions that have ended do not block a returning customer', async () => {
+test('ended subscriptions, and an incomplete one whose payment failed, do not block a returning customer', async () => {
     org = { email: 'o@example.com', stripe_customer_id: 'cus_returning' };
-    customerSubs = [{ id: 'sub_a', status: 'canceled' }, { id: 'sub_b', status: 'incomplete_expired' }];
+    customerSubs = [
+        { id: 'sub_a', status: 'canceled' },
+        { id: 'sub_b', status: 'incomplete_expired' },
+        { id: 'sub_c', status: 'incomplete', latest_invoice: { payment_intent: { status: 'requires_payment_method' } } },
+        { id: 'sub_d', status: 'incomplete', latest_invoice: null },
+    ];
     await checkout();
     customerSubs = [];
 });
