@@ -102,8 +102,11 @@ router.post('/api/v1/billing/checkout', requireScope('org:admin'), async (req, r
             const subs = await stripe.subscriptions.list({
                 customer: org.stripe_customer_id, status: 'all', limit: 100, expand: ['data.latest_invoice.payment_intent'],
             });
-            const billing = (s) => !ENDED.has(s.status)
-                && (s.status !== 'incomplete' || s.latest_invoice?.payment_intent?.status === 'processing');
+            // An incomplete one counts as live while its first payment is processing,
+            // or once it has gone through (the subscription can lag the invoice).
+            const billing = (s) => !ENDED.has(s.status) && (s.status !== 'incomplete'
+                || ['processing', 'succeeded'].includes(s.latest_invoice?.payment_intent?.status)
+                || s.latest_invoice?.status === 'paid');
             if (subs.data.some(billing)) {
                 return res.status(409).json({ error: 'You already have a subscription, or one is still being set up. Open Manage billing to see it.' });
             }
@@ -111,9 +114,12 @@ router.post('/api/v1/billing/checkout', requireScope('org:admin'), async (req, r
             // anyway could still be paid later through its invoice, outside Checkout,
             // and become a second subscription nothing records. So void the invoice
             // first (cancelling alone leaves it payable), then cancel the subscription.
+            // An invoice in any other state is left alone, and so is its subscription.
             for (const s of subs.data) {
                 if (s.status !== 'incomplete') continue;
-                if (s.latest_invoice?.status === 'open') await voidOpenInvoice(s.latest_invoice.id);
+                const inv = s.latest_invoice;
+                if (inv && ['open', 'uncollectible'].includes(inv.status)) await voidPayableInvoice(inv.id, s.id);
+                else if (inv && inv.status !== 'void') continue;
                 await cancelSubscriptionNow(s.id);
             }
         }
@@ -145,14 +151,16 @@ router.post('/api/v1/billing/checkout', requireScope('org:admin'), async (req, r
     }
 });
 
-// Voids an invoice that is still open. One Stripe already voided counts as
-// done; any other failure throws (it may have just been paid), so the caller
-// opens no checkout.
-async function voidOpenInvoice(invoiceId) {
+// Voids an invoice that can still be paid. One Stripe already voided counts as
+// done; any other failure throws, so the caller opens no checkout.
+async function voidPayableInvoice(invoiceId, subId) {
     try {
         await stripe.invoices.voidInvoice(invoiceId);
     } catch (err) {
-        if ((await stripe.invoices.retrieve(invoiceId)).status !== 'void') throw err;
+        const { status } = await stripe.invoices.retrieve(invoiceId);
+        if (status === 'void') return;
+        if (status === 'paid') console.error(`[billing/checkout] invoice ${invoiceId} was paid while being voided: subscription ${subId} is live but not stored`);
+        throw err;
     }
 }
 

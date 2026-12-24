@@ -141,6 +141,33 @@ test('ended subscriptions, and an incomplete one whose payment failed, do not bl
     customerSubs = [];
 });
 
+test('an incomplete subscription whose first invoice has been paid counts as live', async () => {
+    org = { email: 'o@example.com', stripe_customer_id: 'cus_returning' };
+    for (const latest_invoice of [
+        { id: 'in_p', status: 'paid', payment_intent: { status: 'succeeded' } },
+        { id: 'in_p', status: 'open', payment_intent: { status: 'succeeded' } },
+        { id: 'in_p', status: 'paid', payment_intent: null },
+    ]) {
+        customerSubs = [{ id: 'sub_paid', status: 'incomplete', latest_invoice }];
+        stripeCalls = [];
+        assert.strictEqual(await checkoutStatus(), 409, JSON.stringify(latest_invoice));
+        assert.deepStrictEqual(stripeCalls, [], 'a paid subscription must not be voided or cancelled');
+    }
+    customerSubs = [];
+});
+
+test('an uncollectible invoice is voided too, and one in a state this code does not expect is left alone', async () => {
+    org = { email: 'o@example.com', stripe_customer_id: 'cus_returning' };
+    customerSubs = [
+        { id: 'sub_u', status: 'incomplete', latest_invoice: declined('in_u', 'uncollectible') },
+        { id: 'sub_d', status: 'incomplete', latest_invoice: declined('in_d', 'draft') },
+    ];
+    stripeCalls = [];
+    await checkout();
+    assert.deepStrictEqual(stripeCalls, [['void', 'in_u'], ['cancel', 'sub_u']]);
+    customerSubs = [];
+});
+
 test('an invoice that is no longer open is not voided again', async () => {
     org = { email: 'o@example.com', stripe_customer_id: 'cus_returning' };
     customerSubs = [{ id: 'sub_c', status: 'incomplete', latest_invoice: declined('in_c', 'void') }];
@@ -177,7 +204,8 @@ test('a void that fails because Stripe already voided the invoice still opens th
     }
 });
 
-test('an invoice paid meanwhile, or a cancel that fails, opens no checkout and cancels nothing paid', async () => {
+test('an invoice paid meanwhile, or a cancel that fails, opens no checkout and cancels nothing paid', async (t) => {
+    const errors = t.mock.method(console, 'error', () => {});
     org = { email: 'o@example.com', stripe_customer_id: 'cus_returning' };
     customerSubs = [{ id: 'sub_c', status: 'incomplete', latest_invoice: declined('in_c') }];
     const realVoid = stripe.invoices.voidInvoice, realCancel = stripe.subscriptions.cancel, realRetrieve = stripe.subscriptions.retrieve;
@@ -188,6 +216,7 @@ test('an invoice paid meanwhile, or a cancel that fails, opens no checkout and c
         assert.strictEqual(await checkoutStatus(), 500);
         assert.deepStrictEqual(stripeCalls, [], 'a subscription whose invoice was just paid must not be cancelled');
         assert.strictEqual(sessions.length, 0);
+        assert.ok(errors.mock.calls.some((c) => /invoice in_c was paid while being voided: subscription sub_c is live but not stored/.test(c.arguments[0])));
 
         stripe.invoices.voidInvoice = realVoid;
         stripe.subscriptions.cancel = async () => { throw Object.assign(new Error('stripe down'), { code: 'api_connection_error' }); };
