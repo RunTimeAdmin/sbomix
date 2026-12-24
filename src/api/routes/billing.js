@@ -3,7 +3,7 @@
 const express = require('express');
 const db      = require('../db');
 const { requireScope }         = require('../middleware/auth');
-const { stripe, priceIdToPlan, PLAN_LIMITS, resolveEffectivePlan } = require('../stripe');
+const { stripe, priceIdToPlan, ENDED, PLAN_LIMITS, resolveEffectivePlan } = require('../stripe');
 
 const router = express.Router();
 
@@ -88,11 +88,17 @@ router.post('/api/v1/billing/checkout', requireScope('org:admin'), async (req, r
         }
         const appUrl = process.env.APP_URL || 'https://api.sbomix.com';
 
-        // A returning customer is charged at once, so two checkout tabs paid before
-        // the first webhook lands would charge twice: opening one closes the others.
+        // A returning customer is charged at once, so a second checkout paid before
+        // the first one's subscription is stored would charge twice. A paid one not
+        // stored yet (a bank debit still settling, or a late webhook) shows up among
+        // the customer's subscriptions; an unpaid one is still open, so it is closed.
         // (A first checkout starts a trial, and the webhook cancels a second one
         // before it charges anything.)
         if (org.stripe_customer_id) {
+            const subs = await stripe.subscriptions.list({ customer: org.stripe_customer_id, status: 'all', limit: 100 });
+            if (subs.data.some((s) => !ENDED.has(s.status))) {
+                return res.status(409).json({ error: 'You already have a subscription, or one is still being set up. Open Manage billing to see it.' });
+            }
             const open = await stripe.checkout.sessions.list({ customer: org.stripe_customer_id, status: 'open', limit: 100 });
             for (const s of open.data) await stripe.checkout.sessions.expire(s.id);
         }

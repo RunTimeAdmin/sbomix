@@ -2,7 +2,7 @@
 
 const express = require('express');
 const db      = require('../db');
-const { stripe, priceIdToPlan, cancelSubscriptionNow, subscriptionIsLive } = require('../stripe');
+const { stripe, priceIdToPlan, cancelSubscriptionNow, subscriptionIsLive, ENDED } = require('../stripe');
 const { sendEmail, esc } = require('../services/emailService');
 
 const router = express.Router();
@@ -104,6 +104,9 @@ async function prepareEvent(event) {
         case 'checkout.session.async_payment_succeeded': {
             if (obj.mode !== 'subscription' || !obj.subscription || !checkoutIsPaid(obj)) return {};
             const sub   = await stripe.subscriptions.retrieve(obj.subscription);
+            // Ended already (cancelled before this event, or by an earlier try of it):
+            // storing it would leave the org on a dead subscription that blocks checkout.
+            if (ENDED.has(sub.status)) return { subEnded: true };
             const ours  = !!priceIdToPlan(sub.items.data[0]?.price?.id);
             const orgId = obj.metadata?.org_id;
             if (!orgId) return { sub };
@@ -159,6 +162,10 @@ async function applyEvent(event, prepared, q) {
                 console.error(prepared.notOurs
                     ? `[stripe] ${event.type} org=${orgId} not found and the price is not one of ours: subscription ${subId} left alone`
                     : `[stripe] ${event.type} org=${orgId} was deleted: subscription ${subId} cancelled. If it took a payment, refund it by hand.`);
+                break;
+            }
+            if (prepared.subEnded) {
+                console.error(`[stripe] ${event.type} org=${orgId}: subscription ${subId} had already ended, not stored. If it took a payment, check whether to refund it.`);
                 break;
             }
             if (prepared.keptSub) {

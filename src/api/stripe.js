@@ -63,4 +63,4 @@ async function cancelOrgSubscriptions(orgId, storedSubId) {
 
 const { PLAN_LIMITS, resolveEffectivePlan } = require('./plans');
 
-module.exports = { stripe, priceIdToPlan, cancelSubscriptionNow, cancelOrgSubscriptions, subscriptionIsLive, PLAN_LIMITS, resolveEffectivePlan };
+module.exports = { stripe, priceIdToPlan, cancelSubscriptionNow, cancelOrgSubscriptions, subscriptionIsLive, ENDED, PLAN_LIMITS, resolveEffectivePlan };
