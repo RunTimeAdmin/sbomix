@@ -49,6 +49,7 @@ async function apiFetch(path, opts = {}) {
   });
   if (r.status === 401) { window.location.href = '/login'; return; }
   if (!r.ok) { const err = new Error(r.status); err.status = r.status; throw err; }
+  if (r.status === 204) return null;
   return r.json();
 }
 
@@ -67,7 +68,10 @@ function showList() {
   showScreen('list-screen');
 }
 
-function logout() {  document.getElementById('logout-btn').style.display = 'none';  showScreen('auth-screen');
+// The session cookie is HttpOnly, so only the server can end it.
+async function logout() {
+  try { await fetch(API + '/api/v1/session', { method: 'DELETE', credentials: 'same-origin' }); } catch { /* best effort */ }
+  window.location.href = '/login';
 }
 
 // ── Dashboard (list view) ─────────────────────────────────────────────────────
@@ -1135,10 +1139,12 @@ document.getElementById('delete-confirm-btn').addEventListener('click', async ()
       body: JSON.stringify({ confirm: 'delete my account' }),
     });
     logout();
-  } catch {
+  } catch (err) {
     btn.disabled = false;
     btn.textContent = 'Delete forever';
-    alert('Deletion failed — please try again.');
+    alert(err.status === 502 || err.status === 503
+      ? 'Your subscription could not be cancelled, so nothing was deleted. Try again in a few minutes.'
+      : 'Deletion failed. Please try again.');
   }
 });
 
