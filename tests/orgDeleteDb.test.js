@@ -18,7 +18,7 @@ async function makeOrg(subId) {
     const { rows } = await db.query(
         `INSERT INTO organizations (name, email, api_key, plan, stripe_subscription_id)
          VALUES ('Delete Test Org', $1, $2, 'free', $3) RETURNING id`,
-        [`integration-test-del-${tag}-${crypto.randomBytes(3).toString('hex')}@sbomix.test`, crypto.randomBytes(20).toString('hex'), subId]
+        [`orgdelete-${tag}-${crypto.randomBytes(3).toString('hex')}@sbomix.test`, crypto.randomBytes(20).toString('hex'), subId]
     );
     return rows[0].id;
 }
@@ -29,7 +29,7 @@ before(async () => {
 });
 
 after(async () => {
-    if (dbAvailable) await db.query(`DELETE FROM organizations WHERE email LIKE $1`, [`integration-test-del-${tag}-%`]);
+    if (dbAvailable) await db.query(`DELETE FROM organizations WHERE email LIKE $1`, [`orgdelete-${tag}-%`]);
     await db.pool.end().catch(() => {});
 });
 
