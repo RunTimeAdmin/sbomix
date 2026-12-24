@@ -16,6 +16,10 @@ Changes to the sbomix CLI, the GitHub Action and the self-hosted API.
 
 ### Fixed
 
+- GitHub scans (CLI and hosted): a branch URL such as `https://github.com/o/r/tree/feature/login` keeps the whole branch name, a hosted scan given a repo URL plus a separate `ref` clones the right repo, and owner or repo names GitHub would refuse (`..`, an owner starting with `-`) are rejected in both the URL and `owner/repo` forms.
+- Hosted API: a malformed ID in a key, VEX statement, scan or diff request gets a 404 or 400 instead of a 500.
+- Hosted API: AI explain allows 10 calls an hour per org.
+- Dashboard: printing a report with pop-ups blocked says so instead of doing nothing.
 - Self-hosted API: the API docs page loads Swagger UI 5.36.0 by exact version with Subresource Integrity hashes. It used to load whatever `swagger-ui-dist@5` resolved to, unchecked, on the same origin as the dashboard.
 - Hosted API: deleting an account cancels every subscription Stripe holds for it first. Before, the account was deleted and the card went on being charged. If Stripe can't cancel it, nothing is deleted and the dashboard says so. A checkout that completes after its account was deleted has its new subscription cancelled too.
 - Dashboard: deleting an account no longer reports a failure after it worked, and Sign out returns to the login page.

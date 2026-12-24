@@ -2,6 +2,7 @@
 
 const express = require('express');
 const db      = require('../db');
+const { isUuid } = require('../uuid');
 const { requireScope, hashApiKey, generateApiKey } = require('../middleware/auth');
 const keysRepo = require('../repositories/keysRepo');
 const orgsRepo = require('../repositories/orgsRepo');
@@ -80,6 +81,7 @@ router.get('/api/v1/keys', requireScope('org:admin'), async (req, res) => {
 });
 
 router.delete('/api/v1/keys/:id', requireScope('org:admin'), async (req, res) => {
+    if (!isUuid(req.params.id)) return res.status(404).json({ error: 'Key not found' });
     try {
         const revoked = await keysRepo.revokeKey(db, req.org.id, req.params.id);
         if (!revoked) return res.status(404).json({ error: 'Key not found' });

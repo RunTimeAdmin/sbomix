@@ -6,10 +6,9 @@ const componentsRepo     = require('../repositories/componentsRepo');
 const vexRepo            = require('../repositories/vexRepo');
 const db                 = require('../db');
 const { parsePage, pageOf, PAGE_ERROR } = require('../pagination');
+const { isUuid }       = require('../uuid');
 
 const router = express.Router();
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const VEX_STATUSES       = new Set(['not_affected', 'affected', 'fixed', 'under_investigation']);
 const VEX_JUSTIFICATIONS = new Set([
@@ -24,7 +23,7 @@ const VEX_JUSTIFICATIONS = new Set([
 router.post('/api/v1/vex', requireScope('org:admin'), async (req, res) => {
     const { component_id, osv_id, status, justification, impact_statement } = req.body;
 
-    if (typeof component_id !== 'string' || !UUID_RE.test(component_id)) {
+    if (!isUuid(component_id)) {
         return res.status(400).json({ error: 'component_id must be a UUID string' });
     }
     if (!osv_id || typeof osv_id !== 'string' || osv_id.length > 200) {
@@ -62,7 +61,7 @@ router.get('/api/v1/vex', requireScope('sbom:read'), async (req, res) => {
     if (osv_id !== undefined && (typeof osv_id !== 'string' || osv_id.length > 200)) {
         return res.status(400).json({ error: 'osv_id must be a single value of 200 characters or fewer' });
     }
-    if (component_id !== undefined && (typeof component_id !== 'string' || !UUID_RE.test(component_id))) {
+    if (component_id !== undefined && !isUuid(component_id)) {
         return res.status(400).json({ error: 'component_id must be a UUID string' });
     }
     const page = parsePage(req.query);
@@ -79,6 +78,7 @@ router.get('/api/v1/vex', requireScope('sbom:read'), async (req, res) => {
 });
 
 router.delete('/api/v1/vex/:id', requireScope('org:admin'), async (req, res) => {
+    if (!isUuid(req.params.id)) return res.status(404).json({ error: 'VEX statement not found' });
     try {
         const deleted = await vexRepo.deleteStatement(db, req.org.id, req.params.id);
         if (!deleted) return res.status(404).json({ error: 'VEX statement not found' });

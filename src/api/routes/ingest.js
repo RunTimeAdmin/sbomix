@@ -8,7 +8,7 @@ const { executeIngestTx, PlanLimitError } = require('../services/ingestService')
 const { osvEnrichAsync }       = require('../services/postIngestAnalysis');
 const { sendVulnAlertIfNew }   = require('../services/emailService');
 const { validateCycloneDX }    = require('../../generators/cyclonedx');
-const { applyKEVAfterIngest }  = require('../../kev');
+const { applyKEVAfterIngest }  = require('../services/kevService');
 
 const router = express.Router();
 

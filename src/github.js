@@ -39,6 +39,7 @@ function gitErrorDetail(stderr) {
  *   owner/repo@main
  *   https://github.com/owner/repo
  *   https://github.com/owner/repo/tree/v1.2.0
+ *   https://github.com/owner/repo/tree/feature/login   (ref feature/login)
  */
 function parseGitHubTarget(str) {
     const s = str.replace(/\/+$/, '');
@@ -48,16 +49,35 @@ function parseGitHubTarget(str) {
         const parts = new URL(s).pathname.replace(/^\//, '').split('/');
         const owner = parts[0];
         const repo  = parts[1]?.replace(/\.git$/, '');
-        const ref   = (parts[2] === 'tree' || parts[2] === 'blob') ? parts[3] : undefined;
-        if (!owner || !repo) return null;
+        // A branch URL is tree/<branch>, and a branch name can hold slashes. A blob
+        // URL is blob/<ref>/<file path>, so there only the first segment is the ref.
+        const ref = parts[2] === 'tree' ? parts.slice(3).join('/')
+                  : parts[2] === 'blob' ? parts[3] : undefined;
+        if (!validNames(owner, repo)) return null;
         return { owner, repo, ref: ref || undefined };
     }
 
     // owner/repo[@ref] shorthand
     const m = s.match(/^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)(?:@(.+))?$/);
-    if (m) return { owner: m[1], repo: m[2], ref: m[3] || undefined };
+    if (m && validNames(m[1], m[2])) return { owner: m[1], repo: m[2], ref: m[3] || undefined };
 
     return null;
+}
+
+// A scan job stores the ref apart from the repo, which may be a URL, so appending
+// "@ref" would land in the repo name. A ref given on its own wins.
+function scanTarget(repo, ref) {
+    const target = parseGitHubTarget(repo);
+    if (target && ref) target.ref = ref;
+    return target;
+}
+
+// Names GitHub allows: never '.' or '..', and an owner never starts with '-'.
+const NAME_RE = /^[A-Za-z0-9_.-]+$/;
+function validNames(owner, repo) {
+    return NAME_RE.test(owner || '') && NAME_RE.test(repo || '')
+        && owner !== '.' && owner !== '..' && repo !== '.' && repo !== '..'
+        && !owner.startsWith('-');
 }
 
 function isGitHubTarget(str) {
@@ -221,4 +241,4 @@ async function cloneRepoAsync(target, opts = {}) {
     return { dir: tmpDir, commitSha, cleanup };
 }
 
-module.exports = { parseGitHubTarget, isGitHubTarget, cloneRepo, cloneRepoAsync, buildCloneArgs, assertSafeRef };
+module.exports = { parseGitHubTarget, scanTarget, isGitHubTarget, cloneRepo, cloneRepoAsync, buildCloneArgs, assertSafeRef };
