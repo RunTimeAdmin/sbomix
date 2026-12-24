@@ -15,7 +15,7 @@ const { stripe, resolveEffectivePlan } = require('../src/api/stripe');
 const express = require('../src/api/node_modules/express');
 const billing = require('../src/api/routes/billing');
 
-let server, base, org, sessions, openSessions = [], listed = [], expired = [];
+let server, base, org, sessions, openSessions = [], listed = [], expired = [], customerSubs = [], subLists = [];
 
 const terms = () => billing.renewalTerms('price_team_test', !!org.stripe_customer_id);
 
@@ -28,6 +28,7 @@ before(async () => {
     stripe.checkout.sessions.create = async (params) => { sessions.push(params); return { url: 'https://checkout.test/s' }; };
     stripe.checkout.sessions.list   = async (params) => { listed.push(params); return { data: openSessions }; };
     stripe.checkout.sessions.expire = async (id) => { expired.push(id); return { id, status: 'expired' }; };
+    stripe.subscriptions.list = async (params) => { subLists.push(params); return { data: customerSubs }; };
 
     const app = express();
     app.use(express.json());
@@ -87,11 +88,37 @@ test('a returning customer\'s other open checkouts are expired before a new one 
     openSessions = [];
 });
 
-test('a first checkout has no Stripe customer yet, so there is nothing to expire', async () => {
+test('a first checkout has no Stripe customer yet, so there is nothing to expire or look up', async () => {
     org = { email: 'o@example.com', stripe_customer_id: null };
-    listed = []; expired = [];
+    listed = []; expired = []; subLists = [];
     await checkout();
     assert.deepStrictEqual(listed, []);
+    assert.deepStrictEqual(subLists, []);
+});
+
+test('a returning customer with a paid checkout not stored yet cannot start another', async () => {
+    org = { email: 'o@example.com', stripe_customer_id: 'cus_returning' };
+    for (const status of ['active', 'trialing', 'incomplete', 'past_due']) {
+        customerSubs = [{ id: 'sub_old', status: 'canceled' }, { id: 'sub_settling', status }];
+        sessions = []; subLists = [];
+        const r = await fetch(`${base}/api/v1/billing/checkout`, {
+            method: 'POST',
+            headers: { authorization: 'Bearer test-key', 'content-type': 'application/json' },
+            body: JSON.stringify({ priceId: 'price_team_test', agreed_terms: terms() }),
+        });
+        assert.strictEqual(r.status, 409, status);
+        assert.match((await r.json()).error, /still being set up/);
+        assert.deepStrictEqual(subLists, [{ customer: 'cus_returning', status: 'all', limit: 100 }]);
+        assert.strictEqual(sessions.length, 0, status);
+    }
+    customerSubs = [];
+});
+
+test('subscriptions that have ended do not block a returning customer', async () => {
+    org = { email: 'o@example.com', stripe_customer_id: 'cus_returning' };
+    customerSubs = [{ id: 'sub_a', status: 'canceled' }, { id: 'sub_b', status: 'incomplete_expired' }];
+    await checkout();
+    customerSubs = [];
 });
 
 test('if an open checkout cannot be expired, no new one is opened', async () => {

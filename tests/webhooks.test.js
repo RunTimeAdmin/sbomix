@@ -352,3 +352,17 @@ test('if Stripe cannot say whether the stored subscription is live, the event fa
     assert.deepStrictEqual(cancelled, []);
     assert.strictEqual(claims(), 0);
 });
+
+test('a checkout whose subscription has already ended is not stored, and any charge is logged', async (t) => {
+    const errors = t.mock.method(console, 'error', () => {});
+    for (const newStatus of ['canceled', 'incomplete_expired']) {
+        for (const stored of [null, 'sub_first']) {
+            queries = [];
+            const { status, cancelled } = await withStoredSub({ stored, newStatus }, () => send('checkout.session.completed', { payment_status: 'paid' }));
+            assert.strictEqual(status, 200, `${newStatus} ${stored}`);
+            assert.deepStrictEqual(cancelled, [], `${newStatus} ${stored}`);
+            assert.strictEqual(planUpdates().length, 0, `${newStatus} ${stored}`);
+            assert.match(errors.mock.calls.at(-1).arguments[0], /subscription sub_1 had already ended, not stored\. If it took a payment/);
+        }
+    }
+});
