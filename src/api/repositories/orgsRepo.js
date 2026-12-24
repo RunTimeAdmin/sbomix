@@ -24,8 +24,14 @@ async function updateVulnAlerts(db, orgId, enabled) {
     );
 }
 
-async function deleteOrg(db, orgId) {
-    await db.query(`DELETE FROM organizations WHERE id = $1`, [orgId]);
+// Deletes the org only while its stored subscription is still subId (null for
+// none), so a checkout that lands mid-delete is not left billing a deleted org.
+async function deleteOrgIfSubscription(db, orgId, subId) {
+    const r = await db.query(
+        `DELETE FROM organizations WHERE id = $1 AND stripe_subscription_id IS NOT DISTINCT FROM $2`,
+        [orgId, subId]
+    );
+    return r.rowCount > 0;
 }
 
 async function createOrg(client, name, email, keyHash) {
@@ -81,7 +87,7 @@ module.exports = {
     lockForPlanLimits,
     getSettings,
     updateVulnAlerts,
-    deleteOrg,
+    deleteOrgIfSubscription,
     createOrg,
     findEmailVerification,
     deleteEmailVerification,

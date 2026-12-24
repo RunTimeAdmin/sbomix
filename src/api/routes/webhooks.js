@@ -103,16 +103,18 @@ async function prepareEvent(event) {
         case 'checkout.session.completed':
         case 'checkout.session.async_payment_succeeded': {
             if (obj.mode !== 'subscription' || !obj.subscription || !checkoutIsPaid(obj)) return {};
+            const sub = await stripe.subscriptions.retrieve(obj.subscription);
             // The account can be deleted after paying and before this event. Its new
             // subscription would then bill an account that no longer exists, so cancel
-            // it here: if Stripe fails, the 500 brings a retry. A checkout without our
-            // org_id (made outside the app) is never touched.
+            // it here: if Stripe fails, the 500 brings a retry. Only a checkout with our
+            // org_id and one of our prices is touched.
             const orgId = obj.metadata?.org_id;
             if (orgId && !(await db.query('SELECT 1 FROM organizations WHERE id = $1', [orgId])).rowCount) {
-                await cancelSubscriptionNow(obj.subscription);
+                if (!priceIdToPlan(sub.items.data[0]?.price?.id)) return { orgGone: true, notOurs: true };
+                await cancelSubscriptionNow(sub.id);
                 return { orgGone: true };
             }
-            return { sub: await stripe.subscriptions.retrieve(obj.subscription) };
+            return { sub };
         }
         case 'customer.subscription.updated':
             return { sub: await stripe.subscriptions.retrieve(obj.id) };
@@ -142,7 +144,9 @@ async function applyEvent(event, prepared, q) {
             const custId = session.customer;
             if (!orgId || !subId) break;
             if (prepared.orgGone) {
-                console.log(`[stripe] ${event.type} org=${orgId} was deleted, subscription ${subId} cancelled`);
+                console.error(prepared.notOurs
+                    ? `[stripe] ${event.type} org=${orgId} not found and the price is not one of ours: subscription ${subId} left alone`
+                    : `[stripe] ${event.type} org=${orgId} was deleted: subscription ${subId} cancelled. If it took a payment, refund it by hand.`);
                 break;
             }
 
