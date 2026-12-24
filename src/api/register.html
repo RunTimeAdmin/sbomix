@@ -43,6 +43,7 @@
   .footer { margin-top: 20px; font-size: 12px; color: var(--muted); text-align: center; }
   .footer a { color: var(--blue); text-decoration: none; }
   .footer a:hover { text-decoration: underline; }
+.gh-btn{background:#f6f8fa}.gh-btn:hover{background:#e9ebec}
 </style>
 </head>
 <body>
@@ -53,7 +54,7 @@
     <h1>Get started</h1>
     <p>No credit card required.</p>
 
-    <a href="/auth/github" style="display:flex;align-items:center;justify-content:center;gap:10px;width:100%;background:#f6f8fa;color:#1f2328;padding:11px;border-radius:8px;font-weight:600;font-size:14px;text-decoration:none;border:1px solid #d0d7de;margin-bottom:16px;transition:background .15s" onmouseover="this.style.background='#e9ebec'" onmouseout="this.style.background='#f6f8fa'">
+    <a href="/auth/github" class="gh-btn" style="display:flex;align-items:center;justify-content:center;gap:10px;width:100%;color:#1f2328;padding:11px;border-radius:8px;font-weight:600;font-size:14px;text-decoration:none;border:1px solid #d0d7de;margin-bottom:16px;transition:background .15s">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="#1f2328" aria-hidden="true"><path d="M12 0C5.37 0 0 5.373 0 12c0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61-.546-1.387-1.333-1.756-1.333-1.756-1.09-.744.084-.73.084-.73 1.205.085 1.84 1.237 1.84 1.237 1.07 1.834 2.807 1.304 3.492.997.108-.775.418-1.305.762-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.468-2.38 1.235-3.22-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.3 1.23A11.51 11.51 0 0112 5.803c1.02.005 2.047.137 3.006.403 2.29-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.91 1.235 3.22 0 4.61-2.807 5.625-5.48 5.92.43.372.814 1.103.814 2.222 0 1.606-.015 2.9-.015 3.293 0 .322.216.694.825.576C20.565 21.796 24 17.3 24 12c0-6.627-5.373-12-12-12z"/></svg>
       Sign up with GitHub
     </a>
@@ -90,49 +91,6 @@
   &nbsp;·&nbsp; <a href="/privacy">Privacy</a>
 </div>
 
-<script>
-document.getElementById('submit-btn').addEventListener('click', submit);
-document.addEventListener('keydown', e => { if (e.key === 'Enter') submit(); });
-
-async function submit() {
-  const orgName = document.getElementById('org-input').value.trim();
-  const email   = document.getElementById('email-input').value.trim();
-  const errEl   = document.getElementById('error-msg');
-  const btn     = document.getElementById('submit-btn');
-
-  errEl.style.display = 'none';
-
-  if (!orgName) { showError('Please enter your org or project name.'); return; }
-  if (!email)   { showError('Please enter your email address.'); return; }
-
-  btn.disabled = true;
-  btn.textContent = 'Sending…';
-
-  try {
-    const r = await fetch('/api/v1/register', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ orgName, email }),
-    });
-    const data = await r.json();
-    if (!r.ok) { showError(data.error || 'Something went wrong — try again.'); return; }
-
-    document.getElementById('sent-to').textContent = email;
-    document.getElementById('form-view').style.display   = 'none';
-    document.getElementById('success-view').style.display = 'block';
-  } catch {
-    showError('Network error — check your connection and try again.');
-  } finally {
-    btn.disabled = false;
-    btn.textContent = 'Get API key';
-  }
-}
-
-function showError(msg) {
-  const el = document.getElementById('error-msg');
-  el.textContent = msg;
-  el.style.display = 'block';
-}
-</script>
+<script src="/js/register.js"></script>
 </body>
 </html>

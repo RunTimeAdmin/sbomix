@@ -12,6 +12,7 @@ Changes to the sbomix CLI, the GitHub Action and the self-hosted API.
 - Hosted API: customers switch plans themselves under Manage billing instead of emailing support. The checkout conflict message, the dashboard billing note and the pricing FAQ say so, and the FAQ gives the timing: upgrades start at once with a prorated charge, downgrades and annual-to-monthly moves start at the end of the billing period, and a switch during the trial keeps the trial. Self-hosters who want the same need plan switching turned on in their own Stripe customer portal settings.
 - Self-hosted API: the Docker image runs on Node 26, the current LTS (`node:26-alpine`, pinned by digest). Rebuild the image to pick it up. The `engines` floor stays at Node 22.12, so the CLI still runs on Node 22.
 - GitHub Action: it sets up Node 26 instead of Node 22. setup-node leaves that Node on the PATH for the rest of the job, so a later step in your workflow with no `setup-node` of its own now runs on Node 26.
+- Self-hosted API: every page the API serves loads its scripts from files under `/js/`, and the content security policy no longer allows inline scripts (`script-src 'self'`, plus unpkg.com on the docs page). The sign-up page's GitHub button gets its hover color from CSS; its old inline handlers were already blocked.
 
 ### Fixed
 

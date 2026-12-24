@@ -71,6 +71,7 @@ test('opening the sign-up link, even twice, creates nothing and leaves it usable
     assert.match(html, /<form method="post" action="\/verify"/);
     assert.match(html, /Acme &lt;script&gt;x&lt;\/script&gt;/, 'org name escaped');
     assert.match(html, /a@example\.com/);
+    assert.match(html, /<script src="\/js\/verify\.js"><\/script>/, 'token leaves the address bar');
     assert.ok(nonce, 'form carries the confirm value');
     assert.match(cookie, new RegExp(`^sbomix_verify=${nonce}; HttpOnly; SameSite=Strict; Path=/verify; Max-Age=900; Secure$`));
     assert.strictEqual(r.headers.get('cache-control'), 'no-store');
@@ -97,7 +98,9 @@ test('the button creates the org, shows the key and signs in, once', async () =>
     const { nonce } = await openLink();
     const r = await confirm({ token: TOKEN, confirm: nonce }, `sbomix_verify=${nonce}`);
     assert.strictEqual(r.status, 200);
-    assert.match(await r.text(), /id="key"[^>]*>[0-9a-f]{64}</);
+    const html = await r.text();
+    assert.match(html, /id="key"[^>]*>[0-9a-f]{64}</);
+    assert.match(html, /<script src="\/js\/verified\.js"><\/script>/, 'click to copy');
     assert.strictEqual(r.headers.get('cache-control'), 'no-store');
     assert.deepStrictEqual(calls, ['org', 'key', 'delete', 'session', 'email']);
     const cookies = r.headers.getSetCookie();

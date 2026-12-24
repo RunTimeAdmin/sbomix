@@ -33,12 +33,14 @@ router.get('/dashboard.js', (_req, res) => {
     res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
     res.sendFile(path.join(PAGES, 'dashboard.js'));
 });
+// Page scripts. No page has an inline script, so the CSP needs no 'unsafe-inline'.
+router.use('/js', express.static(path.join(PAGES, 'js'), { index: false, redirect: false }));
 router.get('/register',  (_req, res) => res.sendFile(path.join(PAGES, 'register.html')));
 router.get('/terms',     (_req, res) => res.sendFile(path.join(PAGES, 'terms.html')));
 router.get('/privacy',   (_req, res) => res.sendFile(path.join(PAGES, 'privacy.html')));
 router.get('/docs', (_req, res) => {
     res.setHeader('Content-Security-Policy',
-        "default-src 'self'; script-src 'self' 'unsafe-inline' https://unpkg.com; style-src 'self' 'unsafe-inline' https://unpkg.com; connect-src 'self' https://unpkg.com; img-src 'self' data:; font-src 'self' https://unpkg.com; object-src 'none'; frame-src 'none';"
+        "default-src 'self'; script-src 'self' https://unpkg.com; style-src 'self' 'unsafe-inline' https://unpkg.com; connect-src 'self' https://unpkg.com; img-src 'self' data:; font-src 'self' https://unpkg.com; object-src 'none'; frame-src 'none';"
     );
     res.sendFile(path.join(PAGES, 'docs.html'));
 });
@@ -82,23 +84,7 @@ a{color:#58a6ff;text-decoration:none}</style></head>
 <div class="msg" id="msg"></div>
 <p style="margin-top:24px;font-size:13px"><a href="/register">Create a new account</a> &nbsp;·&nbsp; <a href="/dashboard">Dashboard</a></p>
 </div>
-<script>
-document.getElementById('btn').addEventListener('click', async () => {
-  const email = document.getElementById('email').value.trim();
-  const msg = document.getElementById('msg');
-  const btn = document.getElementById('btn');
-  msg.className = 'msg'; msg.textContent = '';
-  if (!email) { msg.className = 'msg err'; msg.textContent = 'Please enter your email.'; return; }
-  btn.disabled = true; btn.textContent = 'Sending…';
-  try {
-    const r = await fetch('/api/v1/resend-key', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email }) });
-    const j = await r.json();
-    if (r.ok) { msg.className = 'msg ok'; msg.textContent = j.message; }
-    else { msg.className = 'msg err'; msg.textContent = j.error || 'Request failed.'; }
-  } catch { msg.className = 'msg err'; msg.textContent = 'Network error — please try again.'; }
-  btn.disabled = false; btn.textContent = 'Send sign-in link';
-});
-</script></body></html>`);
+<script src="/js/recover.js"></script></body></html>`);
 });
 
 module.exports = router;

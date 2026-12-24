@@ -93,7 +93,7 @@ router.get('/verify', async (req, res) => {
             `<input type="hidden" name="token" value="${token}">` +
             `<input type="hidden" name="confirm" value="${nonce}">` +
             `<button type="submit" class="btn">Create account</button></form>` +
-            `<script>history.replaceState(null,"","/verify");document.getElementById("confirm").addEventListener("submit",function(){this.querySelector("button").disabled=true});</script>`
+            `<script src="/js/verify.js"></script>`
         ));
     } catch (err) {
         verifyFailed(res, err);
@@ -156,7 +156,7 @@ npx sbomix owner/repo
             `<div class="key" id="key" title="Click to copy">${apiKey}</div>` +
             `<p class="warn" style="margin-bottom:24px">⚠ Save this key — it won't be shown again after you leave this page.</p>` +
             `<a href="/dashboard" class="btn">Open dashboard</a>` +
-            `<script>document.getElementById('key').addEventListener('click',function(){navigator.clipboard.writeText(this.textContent).then(()=>{this.style.borderColor='#3fb950';setTimeout(()=>this.style.borderColor='',1500)})});<\/script>`
+            `<script src="/js/verified.js"></script>`
         ));
     } catch (err) {
         verifyFailed(res, err);
