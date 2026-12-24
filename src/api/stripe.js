@@ -38,6 +38,16 @@ async function cancelSubscriptionNow(subId, opts) {
     }
 }
 
+// False once a subscription has ended or Stripe no longer has it.
+async function subscriptionIsLive(subId) {
+    try {
+        return !ENDED.has((await stripe.subscriptions.retrieve(subId)).status);
+    } catch (err) {
+        if (err.code === 'resource_missing') return false;
+        throw err;
+    }
+}
+
 // Cancels every subscription Stripe holds for an org. A first checkout makes its
 // own Stripe customer, so two checkouts finished before the webhook stored one
 // leave a subscription the stored id misses; checkout tags each one with org_id.
@@ -53,4 +63,4 @@ async function cancelOrgSubscriptions(orgId, storedSubId) {
 
 const { PLAN_LIMITS, resolveEffectivePlan } = require('./plans');
 
-module.exports = { stripe, priceIdToPlan, cancelSubscriptionNow, cancelOrgSubscriptions, PLAN_LIMITS, resolveEffectivePlan };
+module.exports = { stripe, priceIdToPlan, cancelSubscriptionNow, cancelOrgSubscriptions, subscriptionIsLive, PLAN_LIMITS, resolveEffectivePlan };

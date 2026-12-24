@@ -2,7 +2,7 @@
 
 const express = require('express');
 const db      = require('../db');
-const { stripe, priceIdToPlan, cancelSubscriptionNow } = require('../stripe');
+const { stripe, priceIdToPlan, cancelSubscriptionNow, subscriptionIsLive } = require('../stripe');
 const { sendEmail, esc } = require('../services/emailService');
 
 const router = express.Router();
@@ -103,18 +103,30 @@ async function prepareEvent(event) {
         case 'checkout.session.completed':
         case 'checkout.session.async_payment_succeeded': {
             if (obj.mode !== 'subscription' || !obj.subscription || !checkoutIsPaid(obj)) return {};
-            const sub = await stripe.subscriptions.retrieve(obj.subscription);
+            const sub   = await stripe.subscriptions.retrieve(obj.subscription);
+            const ours  = !!priceIdToPlan(sub.items.data[0]?.price?.id);
+            const orgId = obj.metadata?.org_id;
+            if (!orgId) return { sub };
+            const org = await db.query('SELECT stripe_subscription_id FROM organizations WHERE id = $1', [orgId]);
             // The account can be deleted after paying and before this event. Its new
             // subscription would then bill an account that no longer exists, so cancel
             // it here: if Stripe fails, the 500 brings a retry. Only a checkout with our
             // org_id and one of our prices is touched.
-            const orgId = obj.metadata?.org_id;
-            if (orgId && !(await db.query('SELECT 1 FROM organizations WHERE id = $1', [orgId])).rowCount) {
-                if (!priceIdToPlan(sub.items.data[0]?.price?.id)) return { orgGone: true, notOurs: true };
+            if (!org.rowCount) {
+                if (!ours) return { orgGone: true, notOurs: true };
                 await cancelSubscriptionNow(sub.id);
                 return { orgGone: true };
             }
-            return { sub };
+            // A second checkout, opened before the first one's subscription was stored,
+            // makes a second subscription. The org keeps the one it has and this one is
+            // cancelled. A first checkout is still in its trial, so nothing was charged.
+            const stored = org.rows[0]?.stripe_subscription_id ?? null;
+            if (stored && stored !== sub.id && await subscriptionIsLive(stored)) {
+                if (!ours) return { keptSub: stored, notOurs: true };
+                await cancelSubscriptionNow(sub.id);
+                return { keptSub: stored, trialing: sub.status === 'trialing' };
+            }
+            return { sub, stored };
         }
         case 'customer.subscription.updated':
             return { sub: await stripe.subscriptions.retrieve(obj.id) };
@@ -149,6 +161,13 @@ async function applyEvent(event, prepared, q) {
                     : `[stripe] ${event.type} org=${orgId} was deleted: subscription ${subId} cancelled. If it took a payment, refund it by hand.`);
                 break;
             }
+            if (prepared.keptSub) {
+                const head = `[stripe] ${event.type} org=${orgId} already has subscription ${prepared.keptSub}:`;
+                if (prepared.notOurs) console.error(`${head} ${subId} is not for one of our prices, left alone`);
+                else if (prepared.trialing) console.log(`${head} second subscription ${subId} cancelled in its trial, nothing charged`);
+                else console.error(`${head} second subscription ${subId} cancelled. If it took a payment, refund it by hand.`);
+                break;
+            }
 
             const sub  = prepared.sub;
             const plan = priceIdToPlan(sub.items.data[0]?.price?.id) || 'starter';
@@ -157,11 +176,12 @@ async function applyEvent(event, prepared, q) {
                 `UPDATE organizations
                  SET plan = $1, stripe_customer_id = $2, stripe_subscription_id = $3,
                      subscription_status = $4, current_period_end = to_timestamp($5)
-                 WHERE id = $6`,
-                [plan, custId, subId, sub.status, sub.current_period_end, orgId]
+                 WHERE id = $6 AND (stripe_subscription_id IS NOT DISTINCT FROM $7 OR stripe_subscription_id = $3)`,
+                [plan, custId, subId, sub.status, sub.current_period_end, orgId, prepared.stored]
             );
-            // Deleted since the check before the transaction: roll back, and the retry cancels it.
-            if (!updated.rowCount) throw new Error(`org ${orgId} not found for ${event.type}`);
+            // Since the check before the transaction, the org was deleted or another
+            // checkout stored its subscription: roll back, and the retry cancels this one.
+            if (!updated.rowCount) throw new Error(`org ${orgId} not found or its subscription changed for ${event.type}`);
             console.log(`[stripe] ${event.type} org=${orgId} plan=${plan}`);
             break;
         }
