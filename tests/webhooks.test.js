@@ -221,7 +221,7 @@ async function withDeletedOrg({ orgExists = false, updateMatches = true, cancel,
     db.query = async (sql, params) => {
         queries.push({ sql, params });
         if (isPrecheck(sql)) return { rows: [], rowCount: 0 };
-        if (/SELECT 1 FROM organizations/.test(sql)) return { rows: [], rowCount: orgExists ? 1 : 0 };
+        if (/SELECT stripe_subscription_id FROM organizations/.test(sql)) return { rows: orgExists ? [{ stripe_subscription_id: null }] : [], rowCount: orgExists ? 1 : 0 };
         if (/SET plan = \$1/.test(sql)) return { rows: [], rowCount: updateMatches ? 1 : 0 };
         return { rows: [], rowCount: 1 };
     };
@@ -270,4 +270,85 @@ test('an org deleted between the check and the write fails the event, so the ret
         () => send('checkout.session.completed', { payment_status: 'paid' }));
     assert.strictEqual(status, 500);
     assert.deepStrictEqual(cancelled, []);
+});
+
+// The org already has subscription `stored` (in state storedStatus, or 'missing'
+// when Stripe no longer has it), and a checkout for sub_1 arrives.
+async function withStoredSub({ stored, storedStatus = 'active', newStatus = 'trialing', price = 'price_team_test' }, fn) {
+    const realQuery = db.query, realCancel = stripe.subscriptions.cancel, realRetrieve = stripe.subscriptions.retrieve;
+    const shape = (id, status) => ({ id, status, current_period_end: 1_900_000_000, items: { data: [{ price: { id: price } }] } });
+    stripe.subscriptions.retrieve = async (id) => {
+        if (id !== stored) return shape(id, newStatus);
+        if (storedStatus === 'missing') throw Object.assign(new Error('No such subscription'), { code: 'resource_missing' });
+        if (storedStatus === 'unreachable') throw Object.assign(new Error('stripe down'), { code: 'api_connection_error' });
+        return shape(id, storedStatus);
+    };
+    const cancelled = [];
+    stripe.subscriptions.cancel = async (id) => { cancelled.push(id); return { id, status: 'canceled' }; };
+    db.query = async (sql, params) => {
+        queries.push({ sql, params });
+        if (isPrecheck(sql)) return { rows: [], rowCount: 0 };
+        if (/SELECT stripe_subscription_id FROM organizations/.test(sql)) return { rows: [{ stripe_subscription_id: stored }], rowCount: 1 };
+        return { rows: [], rowCount: 1 };
+    };
+    try {
+        return { status: await fn(), cancelled };
+    } finally {
+        db.query = realQuery;
+        stripe.subscriptions.cancel = realCancel;
+        stripe.subscriptions.retrieve = realRetrieve;
+    }
+}
+
+test('a second checkout for an org with a live subscription is cancelled, and the org keeps the first', async () => {
+    for (const storedStatus of ['active', 'trialing', 'past_due']) {
+        for (const type of ['checkout.session.completed', 'checkout.session.async_payment_succeeded']) {
+            queries = [];
+            const { status, cancelled } = await withStoredSub({ stored: 'sub_first', storedStatus }, () => send(type, { payment_status: 'paid' }));
+            assert.strictEqual(status, 200, `${storedStatus} ${type}`);
+            assert.deepStrictEqual(cancelled, ['sub_1'], `${storedStatus} ${type}`);
+            assert.strictEqual(planUpdates().length, 0, `${storedStatus} ${type}`);
+        }
+    }
+});
+
+test('a cancelled second subscription that was charged is logged as an error for a refund', async (t) => {
+    const errors = t.mock.method(console, 'error', () => {});
+    t.mock.method(console, 'log', () => {});
+    await withStoredSub({ stored: 'sub_first', newStatus: 'trialing' }, () => send('checkout.session.completed', { payment_status: 'paid' }));
+    assert.strictEqual(errors.mock.callCount(), 0, 'a trial charged nothing, so there is nothing to refund');
+    await withStoredSub({ stored: 'sub_first', newStatus: 'active' }, () => send('checkout.session.completed', { payment_status: 'paid' }));
+    assert.match(errors.mock.calls.at(-1).arguments[0], /second subscription sub_1 cancelled\. If it took a payment, refund it by hand/);
+});
+
+test('a checkout replaces a stored subscription that has ended or that Stripe no longer has', async () => {
+    for (const storedStatus of ['canceled', 'incomplete_expired', 'missing']) {
+        queries = [];
+        const { status, cancelled } = await withStoredSub({ stored: 'sub_old', storedStatus }, () => send('checkout.session.completed', { payment_status: 'paid' }));
+        assert.strictEqual(status, 200, storedStatus);
+        assert.deepStrictEqual(cancelled, [], storedStatus);
+        assert.strictEqual(planUpdates().length, 1, storedStatus);
+        assert.strictEqual(planUpdates()[0].params[6], 'sub_old', 'the write only goes through while sub_old is still the one stored');
+    }
+});
+
+test('a redelivered checkout for the stored subscription itself is applied, not cancelled', async () => {
+    const { status, cancelled } = await withStoredSub({ stored: 'sub_1' }, () => send('checkout.session.completed', { payment_status: 'paid' }));
+    assert.strictEqual(status, 200);
+    assert.deepStrictEqual(cancelled, []);
+    assert.strictEqual(planUpdates().length, 1);
+});
+
+test('a second subscription for a price that is not ours is left alone and not stored', async () => {
+    const { status, cancelled } = await withStoredSub({ stored: 'sub_first', price: 'price_someone_else' }, () => send('checkout.session.completed', { payment_status: 'paid' }));
+    assert.strictEqual(status, 200);
+    assert.deepStrictEqual(cancelled, []);
+    assert.strictEqual(planUpdates().length, 0);
+});
+
+test('if Stripe cannot say whether the stored subscription is live, the event fails so Stripe retries', async () => {
+    const { status, cancelled } = await withStoredSub({ stored: 'sub_first', storedStatus: 'unreachable' }, () => send('checkout.session.completed', { payment_status: 'paid' }));
+    assert.strictEqual(status, 500);
+    assert.deepStrictEqual(cancelled, []);
+    assert.strictEqual(claims(), 0);
 });

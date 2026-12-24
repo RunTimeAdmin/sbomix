@@ -15,7 +15,7 @@ const { stripe, resolveEffectivePlan } = require('../src/api/stripe');
 const express = require('../src/api/node_modules/express');
 const billing = require('../src/api/routes/billing');
 
-let server, base, org, sessions;
+let server, base, org, sessions, openSessions = [], listed = [], expired = [];
 
 const terms = () => billing.renewalTerms('price_team_test', !!org.stripe_customer_id);
 
@@ -26,6 +26,8 @@ before(async () => {
         return { rows: [] };
     };
     stripe.checkout.sessions.create = async (params) => { sessions.push(params); return { url: 'https://checkout.test/s' }; };
+    stripe.checkout.sessions.list   = async (params) => { listed.push(params); return { data: openSessions }; };
+    stripe.checkout.sessions.expire = async (id) => { expired.push(id); return { id, status: 'expired' }; };
 
     const app = express();
     app.use(express.json());
@@ -73,6 +75,43 @@ test('an org that has checked out before gets no second trial', async () => {
     const sub = await checkout();
     assert.strictEqual(sub.trial_period_days, undefined);
     assert.strictEqual(sub.metadata.org_id, 'org_1');
+});
+
+test('a returning customer\'s other open checkouts are expired before a new one opens', async () => {
+    org = { email: 'o@example.com', stripe_customer_id: 'cus_returning' };
+    openSessions = [{ id: 'cs_tab1' }, { id: 'cs_tab2' }];
+    listed = []; expired = [];
+    await checkout();
+    assert.deepStrictEqual(listed, [{ customer: 'cus_returning', status: 'open', limit: 100 }]);
+    assert.deepStrictEqual(expired, ['cs_tab1', 'cs_tab2']);
+    openSessions = [];
+});
+
+test('a first checkout has no Stripe customer yet, so there is nothing to expire', async () => {
+    org = { email: 'o@example.com', stripe_customer_id: null };
+    listed = []; expired = [];
+    await checkout();
+    assert.deepStrictEqual(listed, []);
+});
+
+test('if an open checkout cannot be expired, no new one is opened', async () => {
+    org = { email: 'o@example.com', stripe_customer_id: 'cus_returning' };
+    openSessions = [{ id: 'cs_just_paid' }];
+    const realExpire = stripe.checkout.sessions.expire;
+    stripe.checkout.sessions.expire = async () => { throw Object.assign(new Error('session is not open'), { code: 'checkout_session_not_open' }); };
+    sessions = [];
+    try {
+        const r = await fetch(`${base}/api/v1/billing/checkout`, {
+            method: 'POST',
+            headers: { authorization: 'Bearer test-key', 'content-type': 'application/json' },
+            body: JSON.stringify({ priceId: 'price_team_test', agreed_terms: terms() }),
+        });
+        assert.strictEqual(r.status, 500);
+        assert.strictEqual(sessions.length, 0);
+    } finally {
+        stripe.checkout.sessions.expire = realExpire;
+        openSessions = [];
+    }
 });
 
 test('the terms agreed to and the time are kept on the subscription', async () => {

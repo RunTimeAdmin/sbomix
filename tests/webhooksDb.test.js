@@ -24,7 +24,7 @@ emailService.sendEmail = (msg) => mailer(msg);                // before webhooks
 const webhooks = require('../src/api/routes/webhooks');
 
 const tag   = crypto.randomBytes(6).toString('hex');
-const email = `integration-test-wh-${tag}@sbomix.test`;
+const email = `webhookdb-${tag}@sbomix.test`;   // not integration-test-*: integration.test.js deletes those while this file runs
 const subId = `sub_itest_${tag}`;
 const eventIds = [];
 let dbAvailable = false;
@@ -132,7 +132,7 @@ test('a checkout whose org vanished mid-event rolls the claim back, and the retr
 
     // The check before the transaction still sees the org; the write inside it does not.
     const realQuery = db.query;
-    db.query = (sql, params) => /SELECT 1 FROM organizations/.test(sql) ? Promise.resolve({ rows: [{}], rowCount: 1 }) : realQuery.call(db, sql, params);
+    db.query = (sql, params) => /SELECT stripe_subscription_id FROM organizations/.test(sql) ? Promise.resolve({ rows: [{ stripe_subscription_id: null }], rowCount: 1 }) : realQuery.call(db, sql, params);
     let first;
     try {
         first = await deliver('checkout.session.completed', session, '_ghost');
@@ -148,4 +148,49 @@ test('a checkout whose org vanished mid-event rolls the claim back, and the retr
     assert.strictEqual(await claimed(retry.id), true);
     assert.deepStrictEqual(cancelled, [session.subscription]);
     retrieved = {};
+});
+
+test('a second checkout that lands while the first is being stored rolls back, and the retry cancels it', async (t) => {
+    if (!dbAvailable) return t.skip('Postgres unavailable');
+    const { rows: [{ id: orgId }] } = await db.query(
+        `INSERT INTO organizations (name, email, api_key, plan) VALUES ('Race Test Org', $1, $2, 'free') RETURNING id`,
+        [`webhookdb-${tag}-race@sbomix.test`, crypto.randomBytes(20).toString('hex')]
+    );
+    const first = `sub_first_${tag}`, second = `sub_second_${tag}`;
+    const session = { mode: 'subscription', payment_status: 'paid', subscription: second,
+        customer: 'cus_second', metadata: { org_id: orgId } };
+    const cancelled = [];
+    stripe.subscriptions.cancel = async (id) => { cancelled.push(id); return { id, status: 'canceled' }; };
+    retrieved = { items: { data: [{ price: { id: 'price_team_test' } }] } };
+    const realQuery = db.query;
+    const stored = async () => (await realQuery.call(db, 'SELECT stripe_subscription_id FROM organizations WHERE id = $1', [orgId])).rows[0].stripe_subscription_id;
+    try {
+        // The first checkout's webhook commits after this one has read the org
+        // (no subscription yet) and before it writes.
+        let raced = false;
+        db.query = async (sql, params) => {
+            const r = await realQuery.call(db, sql, params);
+            if (!raced && /SELECT stripe_subscription_id FROM organizations/.test(sql)) {
+                raced = true;
+                await realQuery.call(db, 'UPDATE organizations SET stripe_subscription_id = $1 WHERE id = $2', [first, orgId]);
+            }
+            return r;
+        };
+        const lost = await deliver('checkout.session.completed', session, '_race');
+        db.query = realQuery;
+        assert.strictEqual(lost.status, 500);
+        assert.strictEqual(await claimed(lost.id), false, 'the claim must roll back so Stripe retries');
+        assert.deepStrictEqual(cancelled, []);
+        assert.strictEqual(await stored(), first, 'the second checkout overwrote the first subscription');
+
+        const retry = await deliver('checkout.session.completed', session, '_race');
+        assert.strictEqual(retry.status, 200);
+        assert.strictEqual(await claimed(retry.id), true);
+        assert.deepStrictEqual(cancelled, [second]);
+        assert.strictEqual(await stored(), first);
+    } finally {
+        db.query = realQuery;
+        retrieved = {};
+        await db.query('DELETE FROM organizations WHERE id = $1', [orgId]);
+    }
 });

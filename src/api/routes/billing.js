@@ -88,6 +88,15 @@ router.post('/api/v1/billing/checkout', requireScope('org:admin'), async (req, r
         }
         const appUrl = process.env.APP_URL || 'https://api.sbomix.com';
 
+        // A returning customer is charged at once, so two checkout tabs paid before
+        // the first webhook lands would charge twice: opening one closes the others.
+        // (A first checkout starts a trial, and the webhook cancels a second one
+        // before it charges anything.)
+        if (org.stripe_customer_id) {
+            const open = await stripe.checkout.sessions.list({ customer: org.stripe_customer_id, status: 'open', limit: 100 });
+            for (const s of open.data) await stripe.checkout.sessions.expire(s.id);
+        }
+
         const session = await stripe.checkout.sessions.create({
             ...(org.stripe_customer_id
                 ? { customer: org.stripe_customer_id }
