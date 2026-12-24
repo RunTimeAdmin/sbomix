@@ -25,6 +25,7 @@ Changes to the sbomix CLI, the GitHub Action and the self-hosted API.
 - Hosted API: an account keeps one subscription. A second checkout opened before the first one finished used to start a second subscription that went on billing, which Manage billing didn't show; it is now cancelled when it completes. Opening a checkout as a returning customer closes any other checkout still open, and is refused while a paid one is still being set up.
 - Hosted API: when a returning customer opens a checkout, a leftover subscription whose first payment was declined or abandoned has its invoice voided and is cancelled, so it can't be paid later outside Checkout and start billing unseen.
 - Dashboard: deleting an account no longer reports a failure after it worked, and Sign out returns to the login page.
+- Dashboard: coming back from Stripe after a payment or from Manage billing opens the dashboard. It used to show the login page, even though the payment had worked and the session was still valid. The same goes for a dashboard link opened from webmail.
 
 ## 2.1.0 (2026-12-23)
 

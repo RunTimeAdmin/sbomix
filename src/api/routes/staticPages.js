@@ -19,10 +19,21 @@ const DASHBOARD_CSP =
     "connect-src 'self'; img-src 'self' data:; font-src 'self'; object-src 'none'; " +
     "frame-src 'none'; base-uri 'none'; form-action 'self'";
 
+// The session cookie is SameSite=Strict, so a browser leaves it out when another
+// site opens the dashboard: Stripe after a payment or Manage billing, or a link in
+// webmail. This page opens it again from our own origin, which sends the cookie.
+// That second request is same-origin, so with no session it goes to /login.
+const DASHBOARD_RETURN = '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>SBOMix Dashboard</title>' +
+    '<script src="/js/dashboard-return.js"></script></head><body></body></html>';
+
 router.get('/dashboard', async (req, res) => {
     try {
         const orgId = await validateSession(req.headers.cookie);
-        if (!orgId) return res.redirect('/login');
+        if (!orgId) {
+            if (req.headers['sec-fetch-site'] !== 'cross-site') return res.redirect('/login');
+            res.setHeader('Cache-Control', 'no-store');
+            return res.send(DASHBOARD_RETURN);
+        }
     } catch {
         return res.redirect('/login');
     }
