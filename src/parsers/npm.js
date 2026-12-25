@@ -34,12 +34,15 @@ function parseV3(data) {
     const byPath = new Map();
 
     for (const [path, pkg] of Object.entries(packages)) {
-        if (path === '' || !pkg.version) continue;
+        if (path === '') continue;
         // Extract canonical name: last segment after "node_modules/"
         const parts = path.split('node_modules/').filter(Boolean);
-        // An installed package has its own `name` here when it is an alias.
-        const name = (path.includes('node_modules/') && pkg.name) || parts[parts.length - 1].replace(/\/$/, '');
-        const version = pkg.version;
+        const { name, version } = fromTarball(pkg.resolved) || {
+            // An installed package has its own `name` here when it is an alias.
+            name: (path.includes('node_modules/') && pkg.name) || parts[parts.length - 1].replace(/\/$/, ''),
+            version: pkg.version,
+        };
+        if (!version) continue;
 
         if (byPath.has(path)) continue; // dedupe hoisted copies
 
@@ -97,14 +100,15 @@ function parseV1(data) {
 
 function walkV1(deps, out) {
     for (const [name, pkg] of Object.entries(deps)) {
-        if (!pkg.version) continue;
+        const installed = fromTarball(pkg.resolved) || unalias(name, pkg.version);
+        if (!installed.version) continue;
         const requires = pkg.requires || {};
         const childComps = [];
         if (pkg.dependencies) walkV1(pkg.dependencies, childComps);
         out.push(...childComps);
 
         const comp = createComponent({
-            ...unalias(name, pkg.version),
+            ...installed,
             ecosystem: 'npm',
             scope: pkg.dev ? 'dev' : (pkg.optional ? 'optional' : 'required'),
             integrity: pkg.integrity || '',
@@ -174,6 +178,8 @@ function parseYarnV1(raw) {
         if (!versionLine) return null;
         const version = versionLine.trim().replace(/^version\s+"?/, '').replace(/"$/, '');
 
+        const resolvedLine = lines.find((l) => l.trim().startsWith('resolved '));
+
         const integrityLine = lines.find((l) => l.trim().startsWith('integrity '));
         const integrity = integrityLine ? integrityLine.trim().replace(/^integrity\s+/, '') : '';
 
@@ -188,11 +194,11 @@ function parseYarnV1(raw) {
         }
 
         // Extract canonical package name from first header entry ("alias@npm:name@range" for an alias)
-        const firstName = names[0].replace(/^@?[^@]+@npm:/, '');
+        const firstName = names[0].replace(/^@?[^@]+@npm:(?=@?[^@]+@)/, '');
         const atIdx = firstName.lastIndexOf('@');
         const name = atIdx > 0 ? firstName.slice(0, atIdx) : firstName;
 
-        return { name, version, integrity, requires, _names: names };
+        return { name, version, ...fromTarball(resolvedLine), integrity, requires, _names: names };
     }).filter(Boolean);
 
     // Build name@range -> package lookup (for resolving requires)
@@ -230,8 +236,16 @@ function parseYarnV1(raw) {
 
 // "colors": "npm:chalk@5.6.1" installs chalk under the name colors.
 function unalias(name, version) {
-    const m = /^npm:(@?[^@]+)(?:@(.*))?$/.exec(version);
-    return m ? { name: m[1], version: m[2] || '*' } : { name, version };
+    const m = /^npm:(@?[^@]+)@(.+)$/.exec(version);
+    return m ? { name: m[1], version: m[2] } : { name, version };
+}
+
+// npm and yarn install the tarball in `resolved`, whatever name and version the entry
+// has. Null for a git or other URL that doesn't say: ".../@scope/name/-/name-1.2.3.tgz"
+function fromTarball(resolved) {
+    const m = /\/((?:(?:@|%40)[^/%]+(?:\/|%2f))?([^/%@]+))\/-\/(?:@[^/]+\/)?([^/]+)\.tgz(?:[?#"]|$)/i.exec(resolved || '');
+    if (!m || !m[3].startsWith(`${m[2]}-`)) return null;
+    return { name: m[1].replace(/%40/, '@').replace(/%2f/i, '/'), version: m[3].slice(m[2].length + 1) };
 }
 
 function normLicense(raw) {

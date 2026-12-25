@@ -48,9 +48,14 @@ function parseGemfileLock(filePath) {
             // "    name (version)" — a gem entry
             const m = lstripped.match(/^(.+?)\s+\(([^)]+)\)$/);
             if (!m) continue;
-            const [, name, version] = m;
+            const name    = m[1];
+            const version = m[2].replace(/-.*/, '');   // without the platform: 1.16.5-x86_64-linux
             // Skip entries whose "version" is actually a constraint (no semver digit start)
             if (!/^\d/.test(version)) continue;
+            if (byName.get(name)?.version === version) {   // the same gem for another platform
+                currentName = name;
+                continue;
+            }
 
             const comp = createComponent({
                 name,
