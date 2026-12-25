@@ -502,7 +502,7 @@ On every pull request, SBOMix will:
 | `spdx-path` | Path to generated SPDX 2.3 BOM |
 | `component-count` | Total components enumerated |
 | `vulnerability-count` | Total known vulnerabilities |
-| `critical-count` | Critical severity vulnerabilities (CVSS ≥ 9.0) |
+| `critical-count` | Critical severity vulnerabilities (CVSS v3 ≥ 9.0, rated critical by the advisory, or known malware) |
 | `quality-score` | SBOM completeness score 0–100 |
 | `agent-trust-report-json-path` | Path to the Agent Trust Report JSON manifest (only with `profile: crypto-agent`) |
 | `agent-trust-report-html-path` | Path to the Agent Trust Report HTML (only with `profile: crypto-agent`) |

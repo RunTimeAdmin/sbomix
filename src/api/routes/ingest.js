@@ -72,7 +72,8 @@ router.post('/api/v1/ingest', ingestLimiter, requireScope('sbom:ingest'), async 
         // the 201; a restart in the middle drops them for this SBOM, with no retry (the
         // scan worker does the same). Upgrade to a job the worker picks up from the
         // database once SBOM volume means a lost enrichment could go unnoticed.
-        if (!cyclonedx.vulnerabilities?.length && purlToCompId.size > 0) {
+        // An SBOM without ratings (the CLI up to 2.2.0 sent none) gets them from OSV.
+        if (!cyclonedx.vulnerabilities?.some((v) => v?.ratings?.length) && purlToCompId.size > 0) {
             osvEnrichAsync(req.org.id, cyclonedx.components.filter(c => c.purl), purlToCompId, sbomId)
                 .then(() => {
                     applyKEVAfterIngest(req.org.id);

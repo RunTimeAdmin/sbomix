@@ -57,14 +57,15 @@ function buildVulnRows(cdxVulns, purlToCompId) {
         if (!osvId) continue;
         const cveId  = v.advisories?.find(a => a.title?.startsWith('CVE-'))?.title
                     || (osvId.startsWith('CVE-') ? osvId : null);
-        const rating = v.ratings?.[0];
+        const rating   = v.ratings?.[0];
+        const severity = rating?.severity?.toUpperCase();
         for (const affected of (v.affects || [])) {
             const compId = purlToCompId.get(affected?.ref);
             const key    = `${compId}\u0000${osvId}`;
             if (!compId || byKey.has(key)) continue;
             byKey.set(key, {
                 compId, osvId, cveId,
-                severity:  rating?.severity?.toUpperCase() ?? null,
+                severity:  severity && severity !== 'UNKNOWN' ? severity : null,
                 cvssScore: rating?.score ?? null,
                 title:     v.description || null,
             });
@@ -227,8 +228,10 @@ async function executeIngestTx(client, orgId, appName, { version, commit, branch
              FROM UNNEST($2::uuid[], $3::text[], $4::text[], $5::text[], $6::numeric[], $7::text[])
                   AS t(comp_id, osv_id, cve_id, severity, cvss_score, title)
              ON CONFLICT (component_id, osv_id) DO UPDATE
-               SET severity     = EXCLUDED.severity,
-                   cvss_score   = EXCLUDED.cvss_score,
+               SET cve_id       = COALESCE(EXCLUDED.cve_id, vulnerabilities.cve_id),
+                   title        = COALESCE(EXCLUDED.title, vulnerabilities.title),
+                   severity     = COALESCE(EXCLUDED.severity, vulnerabilities.severity),
+                   cvss_score   = COALESCE(EXCLUDED.cvss_score, vulnerabilities.cvss_score),
                    last_checked = NOW()`,
             [orgId,
              vulnRows.map(r => r.compId), vulnRows.map(r => r.osvId),

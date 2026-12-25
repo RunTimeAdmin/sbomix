@@ -44,6 +44,12 @@ describe('buildVulnRows', () => {
         assert.equal(rows.length, 0);
     });
 
+    test('an unknown severity is stored as none, so it cannot replace a known one', () => {
+        const [row] = buildVulnRows([{ id: 'GHSA-x', ratings: [{ severity: 'unknown' }], affects: [{ ref: 'pkg:npm/a@1' }] }],
+            new Map([['pkg:npm/a@1', 'c1']]));
+        assert.equal(row.severity, null);
+    });
+
     test('keeps the CVE id and the first rating', () => {
         const [row] = buildVulnRows([{
             id: 'GHSA-3', advisories: [{ title: 'CVE-2025-1' }],

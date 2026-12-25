@@ -117,7 +117,7 @@ async function generateFromDirectory(dir, opts = {}) {
     //    AI library components skip OSV/license (they're models, not packages).
     const libCompsForEnrich = allComponents.filter((c) => c.ecosystem !== 'ai' && c.ecosystem !== 'container');
     const baseVulnMap = new Map();
-    const [, , , aiEnrich] = await Promise.all([
+    const [, osv, , aiEnrich] = await Promise.all([
         runLicenses && libCompsForEnrich.length > 0 ? enrichWithLicenses(libCompsForEnrich) : null,
         runVulns    && libCompsForEnrich.length > 0 ? enrichWithOSV(libCompsForEnrich)      : null,
         runDocker   ? fetchAllBaseVulns(dockerfileAudit, baseVulnMap)                        : null,
@@ -208,6 +208,7 @@ async function generateFromDirectory(dir, opts = {}) {
             dockerfilesScanned: dockerfileAudit.map((a) => a.path),
             vulnerabilities: vulnCount,
             critical: criticalCount,
+            vulnDataIncomplete: osv?.incomplete === true,   // some OSV lookups failed
             baseImageVulns: baseVulnCount,
             baseImageCritical: baseCriticalCount,
             qualityScore: computeQualityScore(allComponents, lockFiles),
