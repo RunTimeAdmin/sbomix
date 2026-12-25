@@ -34,14 +34,13 @@ function parseV3(data) {
     const byPath = new Map();
 
     for (const [path, pkg] of Object.entries(packages)) {
-        if (path === '') continue;
+        if (path === '' || pkg.link) continue;
         // Extract canonical name: last segment after "node_modules/"
         const parts = path.split('node_modules/').filter(Boolean);
-        const { name, version } = fromTarball(pkg.resolved) || {
-            // An installed package has its own `name` here when it is an alias.
-            name: (path.includes('node_modules/') && pkg.name) || parts[parts.length - 1].replace(/\/$/, ''),
-            version: pkg.version,
-        };
+        const folder = parts[parts.length - 1].replace(/\/$/, '');
+        // An installed package has its own `name` here when it is an alias.
+        const alias = path.includes('node_modules/') && pkg.name !== folder ? pkg.name : undefined;
+        const { name, version } = installed({ name: folder, alias, version: pkg.version, resolved: pkg.resolved });
         if (!version) continue;
 
         if (byPath.has(path)) continue; // dedupe hoisted copies
@@ -100,15 +99,15 @@ function parseV1(data) {
 
 function walkV1(deps, out) {
     for (const [name, pkg] of Object.entries(deps)) {
-        const installed = fromTarball(pkg.resolved) || unalias(name, pkg.version);
-        if (!installed.version) continue;
+        const real = installed({ name, version: pkg.version, resolved: pkg.resolved });
+        if (!real.version) continue;
         const requires = pkg.requires || {};
         const childComps = [];
         if (pkg.dependencies) walkV1(pkg.dependencies, childComps);
         out.push(...childComps);
 
         const comp = createComponent({
-            ...installed,
+            ...real,
             ecosystem: 'npm',
             scope: pkg.dev ? 'dev' : (pkg.optional ? 'optional' : 'required'),
             integrity: pkg.integrity || '',
@@ -178,7 +177,8 @@ function parseYarnV1(raw) {
         if (!versionLine) return null;
         const version = versionLine.trim().replace(/^version\s+"?/, '').replace(/"$/, '');
 
-        const resolvedLine = lines.find((l) => l.trim().startsWith('resolved '));
+        const resolvedLine = lines.findLast((l) => l.trim().startsWith('resolved ')) || '';
+        const resolved = resolvedLine.trim().replace(/^resolved\s+"?/, '').replace(/"$/, '');
 
         const integrityLine = lines.find((l) => l.trim().startsWith('integrity '));
         const integrity = integrityLine ? integrityLine.trim().replace(/^integrity\s+/, '') : '';
@@ -198,7 +198,7 @@ function parseYarnV1(raw) {
         const atIdx = firstName.lastIndexOf('@');
         const name = atIdx > 0 ? firstName.slice(0, atIdx) : firstName;
 
-        return { name, version, ...fromTarball(resolvedLine), integrity, requires, _names: names };
+        return { ...installed({ name, version, resolved }), integrity, requires, _names: names };
     }).filter(Boolean);
 
     // Build name@range -> package lookup (for resolving requires)
@@ -240,12 +240,43 @@ function unalias(name, version) {
     return m ? { name: m[1], version: m[2] } : { name, version };
 }
 
-// npm and yarn install the tarball in `resolved`, whatever name and version the entry
-// has. Null for a git or other URL that doesn't say: ".../@scope/name/-/name-1.2.3.tgz"
-function fromTarball(resolved) {
-    const m = /\/((?:(?:@|%40)[^/%]+(?:\/|%2f))?([^/%@]+))\/-\/(?:@[^/]+\/)?([^/]+)\.tgz(?:[?#"]|$)/i.exec(resolved || '');
-    if (!m || !m[3].startsWith(`${m[2]}-`)) return null;
-    return { name: m[1].replace(/%40/, '@').replace(/%2f/i, '/'), version: m[3].slice(m[2].length + 1) };
+/**
+ * The package a lock entry installs. npm and yarn take what `resolved` points to,
+ * whatever name and version the entry gives. If we can't read a name and version from
+ * it, it takes the version's place: the package then counts as not checked for
+ * vulnerabilities, and isn't looked up under a name that may be wrong.
+ *
+ * @param {{ name: string, alias?: string, version?: string, resolved?: string }} entry
+ *        name: the folder it is installed in; alias: the entry's own `name`, if different
+ */
+function installed({ name, alias, version, resolved }) {
+    if (!resolved) return alias ? { name: alias, version } : unalias(name, version);
+    let url;
+    try {
+        url = new URL(resolved);
+    } catch {
+        return { name, version: resolved };   // npm installs name@resolved
+    }
+    if (url.protocol === 'npm:') return unalias(name, url.href);
+    const tarball = fromTarball(url);
+    if (tarball) return tarball;
+    if (alias || /^registry\.(npmjs\.org|yarnpkg\.com)\.?$/.test(url.hostname)) return { name: alias || name, version: resolved };
+    return unalias(name, version);
+}
+
+// ".../@scope/name/-/name-1.2.3.tgz", as registries lay them out. URL has already
+// resolved "..", tabs and backslashes, as it does for npm.
+function fromTarball(url) {
+    let file;
+    try {
+        file = decodeURIComponent(url.pathname).replace(/[\\/]+/g, '/');
+    } catch {
+        return null;
+    }
+    const m = /\/((?:@[^/]+\/)?([^/@]+))\/-\/(?:@[^/]+\/)?([^/]+)\.tgz$/.exec(file);
+    if (!m || !m[3].startsWith(`${m[2]}-`) || /\/\.\.?\//.test(file)) return null;
+    const version = m[3].slice(m[2].length + 1);
+    return /^\d/.test(version) ? { name: m[1], version } : null;
 }
 
 function normLicense(raw) {
