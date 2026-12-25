@@ -172,7 +172,7 @@ Results upload via \`POST /api/v1/ingest\` — the same endpoint the hosted scan
     "/api/v1/register": {
       post: {
         tags: ["Auth"],
-        summary: "Create a new org and receive an API key by email",
+        summary: "Start a sign-up: emails a link that creates the org and shows its first API key",
         security: [],
         requestBody: {
           required: true,
@@ -185,7 +185,7 @@ Results upload via \`POST /api/v1/ingest\` — the same endpoint the hosted scan
           }}}
         },
         responses: {
-          "200": { description: "Registration accepted — API key sent by email",
+          "200": { description: "Registration accepted, verification link sent by email",
             content: { "application/json": { schema: { type: "object", properties: { message: { type: "string" } } } } } },
           "400": { description: "Validation error", content: { "application/json": { schema: { "$ref": "#/components/schemas/Error" } } } },
           "429": { description: "Rate limit exceeded (5 per hour per IP)" }

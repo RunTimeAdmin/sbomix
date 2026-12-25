@@ -81,3 +81,25 @@ test('callback with a different browser\'s state cookie is refused', async () =>
     assert.strictEqual(res.headers.get('location'), '/login?error=invalid');
     assert.strictEqual(txCalls, 0);
 });
+
+test('the callback works once per browser: it clears the state cookie', async () => {
+    const { state, cookie } = await startFlow();
+    const res = await fetch(`${base}/auth/github/callback?code=c&state=${state}`,
+        { redirect: 'manual', headers: { cookie } });
+    assert.match(res.headers.get('set-cookie'), /^sbomix_gh_state=; .*Max-Age=0/);
+});
+
+test('an empty state never matches an empty or missing cookie', async () => {
+    for (const cookie of ['', 'sbomix_gh_state=']) {
+        const res = await fetch(`${base}/auth/github/callback?code=c&state=`,
+            { redirect: 'manual', headers: { cookie } });
+        assert.strictEqual(res.headers.get('location'), '/login?error=invalid');
+    }
+});
+
+// Last: it uses up this address's hourly allowance.
+test('the callback is rate limited', async () => {
+    let res;
+    for (let i = 0; i < 31; i++) res = await fetch(`${base}/auth/github/callback`, { redirect: 'manual' });
+    assert.strictEqual(res.status, 429);
+});

@@ -53,8 +53,14 @@ async function findEmailVerification(db, tokenHash) {
     return rows[0] || null;
 }
 
-async function deleteEmailVerification(db, tokenHash) {
-    await db.query(`DELETE FROM email_verifications WHERE token = $1`, [tokenHash]);
+// Uses the link up. Of two requests with the same link, only one gets the row.
+async function consumeEmailVerification(db, tokenHash) {
+    const { rows } = await db.query(
+        `DELETE FROM email_verifications WHERE token = $1 AND expires_at > NOW()
+         RETURNING email, org_name`,
+        [tokenHash]
+    );
+    return rows[0] || null;
 }
 
 async function upsertEmailVerification(db, email, orgName, tokenHash, expiresAt) {
@@ -90,6 +96,6 @@ module.exports = {
     deleteOrgIfSubscription,
     createOrg,
     findEmailVerification,
-    deleteEmailVerification,
+    consumeEmailVerification,
     upsertEmailVerification,
 };
