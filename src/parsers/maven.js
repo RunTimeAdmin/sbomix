@@ -226,9 +226,10 @@ function runMvnDependencyTree(projectDir) {
             return { problem: 'mvn failed. Run "mvn dependency:list" there to see why. If it needs another module of the project, run "mvn install" first' };
         }
         // The project's own settings can skip the tree, write it elsewhere or in another format.
-        // As text, it starts with the project itself.
+        // As text, it starts with the project itself. With appendOutput, the list is above it.
         const tree = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
-        return /^([^\s:]+:){3}[^\s:]+\s*(\n|$)/.test(tree) ? { tree } : { problem: 'mvn gave no dependency tree' };
+        const start = tree.search(/^([^\s:]+:){3}[^\s:]+[^\S\n]*$/m);
+        return start < 0 ? { problem: 'mvn gave no dependency tree' } : { tree: tree.slice(start) };
     } finally {
         // On Windows, a Maven that ran out of time can still have the file open.
         try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* it's in the temp folder */ }
@@ -244,9 +245,9 @@ function spawnMvnCmd(args, opts) {
 }
 
 // Whether the project has settings that leave packages out of the tree.
-// shortcut: a parent POM outside the project isn't looked at, read the effective POM if one does this
+// shortcut: a parent POM outside the project and .mvn/maven.config aren't looked at, read the effective POM if one does this
 function hasTreeFilter(proj) {
-    const isSet = (settings) => ['scope', 'includes', 'excludes'].some((name) => settings?.[name] !== undefined);
+    const isSet = (settings) => ['scope', 'includes', 'excludes'].some((name) => Object.hasOwn(Object(settings), name));   // an empty element is ''
     return [proj, ...(proj.profiles?.profile || [])].some((part) => {
         const plugins = [part.build?.plugins?.plugin, part.build?.pluginManagement?.plugins?.plugin].flat();
         return isSet(part.properties) || plugins.some((plugin) => plugin?.artifactId === 'maven-dependency-plugin'
