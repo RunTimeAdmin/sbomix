@@ -70,6 +70,7 @@ async function generateFromDirectory(dir, opts = {}) {
     // 2. Parse all lock files
     const allComponents = [];
     const ecosystemsFound = new Set();
+    let skippedFiles = 0;
     for (const lf of lockFiles) {
         // One malformed lock file (a broken test fixture, a vendored sample, an
         // unsupported variant) must never abort the whole scan — skip it with a
@@ -79,6 +80,7 @@ async function generateFromDirectory(dir, opts = {}) {
             allComponents.push(...comps);
             ecosystemsFound.add(lf.ecosystem);
         } catch (err) {
+            skippedFiles++;
             // A parser's message can quote the file, and so a token in it. Only the size cap's
             // (a RangeError) and the file system's are shown.
             const line   = /\bline:? (\d+)/i.exec(err.message);
@@ -212,7 +214,7 @@ async function generateFromDirectory(dir, opts = {}) {
             dockerfilesScanned: dockerfileAudit.map((a) => a.path),
             vulnerabilities: vulnCount,
             critical: criticalCount,
-            vulnDataIncomplete: osv?.incomplete === true,   // some packages could not be looked up
+            vulnDataIncomplete: runVulns && (skippedFiles > 0 || osv?.incomplete === true),   // some packages were not checked
             baseImageVulns: baseVulnCount,
             baseImageCritical: baseCriticalCount,
             qualityScore: computeQualityScore(allComponents, lockFiles),
