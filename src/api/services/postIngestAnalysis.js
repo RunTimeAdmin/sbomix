@@ -14,7 +14,7 @@ async function osvEnrichAsync(orgId, cdxComponents, purlToCompId, sbomId) {
     // One entry per purl, and one row per (component, advisory) below: OSV results
     // are copied to every duplicate, and an upsert that touches the same row twice
     // fails as a whole (SQLSTATE 21000), which would drop this enrichment silently.
-    const components = dedupeComponents(cdxComponents).filter(c => !isLocal(c)).map(c => ({
+    const components = dedupeComponents(cdxComponents.filter(c => !isLocal(c))).map(c => ({
         name:      c.group ? `${c.group}/${c.name}` : c.name,
         version:   c.version || 'unknown',
         purl:      c.purl,

@@ -104,6 +104,12 @@ test("the project's own packages have their real names, and are linked to each o
     }
 });
 
+test('a link in place of a folder stays out, it can hold a token', () => {
+    for (const key of ['https://user:TOKEN@host', 'https://host/x.tgz?token=TOKEN', 'git+https://host/r.git#TOKEN', 'https://host/@TOKEN/x']) {
+        assert.deepEqual(v3({ [key]: { version: '1.0.0' } }), { 'unknown@1.0.0': [] }, key);
+    }
+});
+
 test('an alias is linked by its real name', () => {
     assert.deepEqual(v3({
         'node_modules/a': pkg('1.0.0', 'colors'),
