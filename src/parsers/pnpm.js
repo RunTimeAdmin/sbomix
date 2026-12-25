@@ -178,7 +178,7 @@ function splitNamed(key, pkg) {
     const name    = text(pkg.name);
     const version = text(pkg.version);
     const bare    = key.replace(/\([^)]*\)/g, '').trim();
-    const inKey   = /(?:^|\/)((?:@[^/@]+\/)?[^/@]+@[^/@]+)$/.exec(bare);
+    const inKey   = /^(?:[^@]*\/)?((?:@[^/@]+\/)?[^/@]+@[^/@]+)$/.exec(bare);
     const isSame  = inKey ? inKey[1] === `${name}@${version}` : !/.@/s.test(bare);
     return { name, version: isSame ? version : UNKNOWN };
 }
