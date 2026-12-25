@@ -2,6 +2,12 @@
 
 Changes to the sbomix CLI, the GitHub Action and the self-hosted API.
 
+## Unreleased
+
+### Fixed
+
+- The quality score is lower for projects with a `requirements.txt`. It isn't a lock file, so it was meant to cost up to 25 points and never did. In a project with several files, it costs its share of the 25.
+
 ## 2.3.1 (2026-12-25)
 
 ### Fixed
