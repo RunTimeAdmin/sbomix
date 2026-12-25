@@ -15,7 +15,7 @@ const express = require('express');
 const db      = require('../db');
 const { sendEmail }                         = require('../services/emailService');
 const { hashApiKey, generateApiKey }        = require('../middleware/auth');
-const { registerLimiter, resendKeyLimiter } = require('../middleware/rateLimits');
+const { registerLimiter, resendKeyLimiter, pageLimiter } = require('../middleware/rateLimits');
 const { confirmCookie, confirmMatches } = require('../services/confirmCookie');
 const orgsRepo = require('../repositories/orgsRepo');
 const keysRepo = require('../repositories/keysRepo');
@@ -38,6 +38,12 @@ const page = (title, body) =>
     `.warn{font-size:12px;color:#f0883e}a{color:#58a6ff}</style></head>` +
     `<body><div class="card">${body}</div></body></html>`;
 
+function linkExpired(res) {
+    res.status(410).send(page('Link expired',
+        '<h1>Link expired</h1><p>This verification link has expired or already been used.</p>' +
+        '<p>If you already created your account, <a href="/login">sign in</a>. Otherwise <a href="/register">register again</a>.</p>'));
+}
+
 // Shared by both /verify routes: the pending sign-up for this token, or null
 // once a page saying why not has been sent.
 async function findPending(res, token) {
@@ -53,15 +59,13 @@ async function findPending(res, token) {
     const tokenHash = hashApiKey(token);
     const verification = await orgsRepo.findEmailVerification(db, tokenHash);
     if (!verification) {
-        res.status(410).send(page('Link expired',
-            '<h1>Link expired</h1><p>This verification link has expired or already been used.</p>' +
-            '<p><a href="/register">Register again →</a></p>'));
+        linkExpired(res);
         return null;
     }
     if (await orgsRepo.findByEmail(db, verification.email)) {
         res.send(page('Already verified',
-            '<h1>Already verified</h1><p>This email was already verified. Check your inbox for your API key, or ' +
-            '<a href="/recover">request a new key</a>.</p><br><a href="/dashboard" class="btn">Go to dashboard</a>'));
+            '<h1>Already verified</h1><p>This email was already verified. If you need an API key, ' +
+            'create one in the dashboard.</p><br><a href="/dashboard" class="btn">Go to dashboard</a>'));
         return null;
     }
     return { ...verification, tokenHash };
@@ -75,7 +79,7 @@ function verifyFailed(res, err) {
 
 // GET /verify?token=... shows a confirm page and changes nothing. Mail scanners
 // open links, and used to use this one up before its owner clicked it.
-router.get('/verify', async (req, res) => {
+router.get('/verify', pageLimiter, async (req, res) => {
     const { token } = req.query;
     try {
         const pending = await findPending(res, token);
@@ -101,7 +105,7 @@ router.get('/verify', async (req, res) => {
 });
 
 // POST /verify is the confirm page's button: create the org and sign in.
-router.post('/verify', express.urlencoded({ extended: false, limit: '1kb' }), async (req, res) => {
+router.post('/verify', pageLimiter, express.urlencoded({ extended: false, limit: '1kb' }), async (req, res) => {
     try {
         if (!confirmMatches(req, CONFIRM_COOKIE)) {
             return res.status(400).send(page('Not confirmed',
@@ -110,33 +114,33 @@ router.post('/verify', express.urlencoded({ extended: false, limit: '1kb' }), as
         }
         const pending = await findPending(res, req.body.token);
         if (!pending) return;
-        const { email, org_name, tokenHash } = pending;
 
         const apiKey  = generateApiKey();
         const keyHash = hashApiKey(apiKey);
-        let orgId;
-        await db.tx(async (client) => {
-            const newOrg = await orgsRepo.createOrg(client, org_name, email, keyHash);
+        const created = await db.tx(async (client) => {
+            const link = await orgsRepo.consumeEmailVerification(client, pending.tokenHash);
+            if (!link) return null;
+            const newOrg = await orgsRepo.createOrg(client, link.org_name, link.email, keyHash);
             // Listed in api_keys too, so the owner can see and revoke it.
             await keysRepo.createKey(client, newOrg.id, 'initial', keyHash, ['org:admin']);
-            await orgsRepo.deleteEmailVerification(client, tokenHash);
-            orgId = newOrg.id;
+            return { orgId: newOrg.id, email: link.email, org_name: link.org_name };
         });
+        if (!created) return linkExpired(res);
+        const { orgId, email, org_name } = created;
         // createSession runs after the transaction commits: dashboard_sessions has a
         // FK to organizations, so the org must be visible to the connection pool first.
         const sessionToken = await createSession(orgId);
         res.setHeader('Set-Cookie', [sessionCookieHeader(sessionToken), confirmCookie(CONFIRM_COOKIE, '/verify', '', 0)]);
 
-        await sendEmail({
+        // Not awaited: the key is only on the page below, so slow or failed mail must not hold it up.
+        sendEmail({
             to: email,
-            subject: 'Your SBOMix API Key',
+            subject: 'Welcome to SBOMix',
             html: `
 <!DOCTYPE html><html><body style="background:#0d1117;color:#e6edf3;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;padding:40px;max-width:560px;margin:0 auto">
 <h1 style="font-size:22px;font-weight:700;margin-bottom:6px">Welcome to <span style="color:#3fb950">SBOMix</span></h1>
 <p style="color:#8b949e;margin-bottom:28px">Your org <strong style="color:#e6edf3">${esc(org_name)}</strong> is ready.</p>
-<p style="margin-bottom:10px;font-weight:600">Your API key</p>
-<div style="background:#161b22;border:1px solid #30363d;border-radius:8px;padding:16px 20px;font-family:monospace;font-size:13px;word-break:break-all;color:#3fb950;margin-bottom:6px">${apiKey}</div>
-<p style="color:#8b949e;font-size:12px;margin-bottom:28px">⚠ Save this key — it won't be shown again.</p>
+<p style="margin-bottom:28px">Your API key was shown when you confirmed your email. If you didn't save it, create a new one under API Keys in the <a href="${APP_URL}/dashboard" style="color:#58a6ff">dashboard</a>.</p>
 <h2 style="font-size:15px;font-weight:600;margin-bottom:12px">Quick start</h2>
 <pre style="background:#161b22;border:1px solid #30363d;border-radius:8px;padding:16px;font-size:12px;overflow-x:auto;color:#e6edf3">npm install -g sbomix
 # Scan locally and push to dashboard via GitHub Action
@@ -147,11 +151,11 @@ npx sbomix owner/repo
 # then view results at https://api.sbomix.com/dashboard</pre>
 <p style="margin-top:28px;color:#8b949e;font-size:13px">Need help? Reply to this email or visit <a href="https://sbomix.com" style="color:#58a6ff">sbomix.com</a>.</p>
 </body></html>`,
-        });
+        }).catch((err) => console.error('[verify] welcome email:', err.message));
 
         return res.send(page('Email verified',
             `<h1 style="color:#3fb950">✓ Email verified!</h1>` +
-            `<p>Welcome, <strong style="color:#e6edf3">${esc(org_name)}</strong>. Your API key is below and has been emailed to <strong style="color:#e6edf3">${esc(email)}</strong>.</p>` +
+            `<p>Welcome, <strong style="color:#e6edf3">${esc(org_name)}</strong>. Your API key is below.</p>` +
             `<p style="color:#e6edf3;font-weight:600;margin-bottom:8px">Your API key</p>` +
             `<div class="key" id="key" title="Click to copy">${apiKey}</div>` +
             `<p class="warn" style="margin-bottom:24px">⚠ Save this key — it won't be shown again after you leave this page.</p>` +

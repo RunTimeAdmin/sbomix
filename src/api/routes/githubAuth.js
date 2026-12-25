@@ -6,7 +6,7 @@ const db      = require('../db');
 const { generateApiKey, hashApiKey } = require('../middleware/auth');
 const { createSession, sessionCookieHeader } = require('../services/sessionService');
 const { sendEmail } = require('../services/emailService');
-const keysRepo = require('../repositories/keysRepo');
+const { pageLimiter } = require('../middleware/rateLimits');
 
 const router = express.Router();
 
@@ -15,23 +15,13 @@ const CLIENT_SECRET = process.env.GITHUB_CLIENT_SECRET;
 const APP_URL       = process.env.APP_URL || 'https://api.sbomix.com';
 const CALLBACK_URL  = `${APP_URL}/auth/github/callback`;
 
-// In-memory CSRF state store — single-process, 10 min TTL
-const _states  = new Map();
-const STATE_TTL = 10 * 60 * 1000;
-
-function newState() {
-    // Evict stale entries
-    const cutoff = Date.now() - STATE_TTL;
-    for (const [k, ts] of _states) if (ts < cutoff) _states.delete(k);
-    const s = crypto.randomBytes(16).toString('hex');
-    _states.set(s, Date.now());
-    return s;
-}
-
-// The state is also set in a cookie at /auth/github and must come back from the
-// same browser. Without that, a callback URL the attacker started (their code,
-// their state) signs the victim into the attacker's org (login CSRF).
+// The state is set in a cookie at /auth/github and must come back from the same
+// browser. Without that, a callback URL the attacker started (their code, their
+// state) signs the victim into the attacker's org (login CSRF). The cookie is the
+// only copy: the server keeps nothing per visitor, so repeated visits cost no
+// memory. GitHub accepts each code once, so an old callback URL can't be replayed.
 const STATE_COOKIE = 'sbomix_gh_state';
+const STATE_MAX_AGE = 10 * 60;   // seconds
 
 function stateCookie(value, maxAge) {
     const secure = process.env.NODE_ENV !== 'development' ? '; Secure' : '';
@@ -43,13 +33,6 @@ function cookieState(req) {
     return m ? m[1] : null;
 }
 
-function consumeState(s) {
-    if (typeof s !== 'string' || !_states.has(s)) return false;
-    const ts = _states.get(s);
-    _states.delete(s);
-    return Date.now() - ts < STATE_TTL;
-}
-
 // GET /auth/github — kick off OAuth flow
 router.get('/auth/github', (_req, res) => {
     if (!CLIENT_ID) return res.redirect('/login?error=github_not_configured');
@@ -57,19 +40,19 @@ router.get('/auth/github', (_req, res) => {
     url.searchParams.set('client_id',    CLIENT_ID);
     url.searchParams.set('redirect_uri', CALLBACK_URL);
     url.searchParams.set('scope',        'read:user user:email');
-    const state = newState();
+    const state = crypto.randomBytes(16).toString('hex');
     url.searchParams.set('state',        state);
-    res.setHeader('Set-Cookie', stateCookie(state, STATE_TTL / 1000));
+    res.setHeader('Set-Cookie', stateCookie(state, STATE_MAX_AGE));
     res.redirect(url.toString());
 });
 
 // GET /auth/github/callback — exchange code, find-or-create org, set session
-router.get('/auth/github/callback', async (req, res) => {
+router.get('/auth/github/callback', pageLimiter, async (req, res) => {
     const { code, state, error } = req.query;
     const sameBrowser = typeof state === 'string' && state === cookieState(req);
     res.setHeader('Set-Cookie', stateCookie('', 0));
 
-    if (error || typeof code !== 'string' || !sameBrowser || !consumeState(state)) {
+    if (error || typeof code !== 'string' || !sameBrowser) {
         return res.redirect(error === 'access_denied'
             ? '/login'
             : '/login?error=invalid');
@@ -116,68 +99,61 @@ router.get('/auth/github/callback', async (req, res) => {
                          || null;
         // Only a verified address from /user/emails may link to an existing org.
         // ghUser.email is the public profile email, which GitHub does not verify.
-        const email       = primary?.email || null;
+        // Lowercase, like sign-up and email sign-in, or it would miss the org.
+        const email       = primary?.email?.trim().toLowerCase() || null;
 
         // find-or-create org, then set session
-        // Returns { orgId, newApiKey } — newApiKey is only set for brand-new orgs
-        const { orgId, newApiKey } = await db.tx(async (client) => {
+        const { orgId, isNew } = await db.tx(async (client) => {
             // 1. Returning GitHub user
             {
                 const { rows } = await client.query(
                     'SELECT id FROM organizations WHERE github_id = $1',
                     [githubId],
                 );
-                if (rows.length) return { orgId: rows[0].id, newApiKey: null };
+                if (rows.length) return { orgId: rows[0].id, isNew: false };
             }
 
-            // 2. Existing email account — bind github_id
+            // 2. Existing email account: bind github_id, unless the org already has
+            // another GitHub account. Its owner can still sign in by email.
             if (email) {
                 const { rows } = await client.query(
                     'SELECT id FROM organizations WHERE email = $1',
                     [email],
                 );
                 if (rows.length) {
-                    await client.query(
-                        'UPDATE organizations SET github_id = $1 WHERE id = $2',
+                    const { rows: bound } = await client.query(
+                        'UPDATE organizations SET github_id = $1 WHERE id = $2 AND github_id IS NULL RETURNING id',
                         [githubId, rows[0].id],
                     );
-                    return { orgId: rows[0].id, newApiKey: null };
+                    return { orgId: bound[0]?.id || null, isNew: false };
                 }
             }
 
-            // 3. New org — generate key now so we can email the plaintext after commit
-            const apiKey  = generateApiKey();
-            const keyHash = hashApiKey(apiKey);
+            // 3. New org. The column needs a unique value, so it gets the hash of a
+            // key nobody has; the owner creates the first real key in the dashboard.
             const orgName = githubLogin;
             const { rows } = await client.query(
                 `INSERT INTO organizations (name, email, api_key, github_id, plan, trial_ends_at)
                  VALUES ($1, $2, $3, $4, 'trial', NOW() + interval '14 days')
                  RETURNING id`,
-                [orgName, email, keyHash, githubId],
+                [orgName, email, hashApiKey(generateApiKey()), githubId],
             );
-            const newOrgId = rows[0].id;
-            await keysRepo.createKey(client, newOrgId, 'initial', keyHash, ['org:admin']);
-            return { orgId: newOrgId, newApiKey: apiKey };
+            return { orgId: rows[0].id, isNew: true };
         });
+        if (!orgId) return res.redirect('/login?error=account_conflict');
 
-        // Email API key to new orgs — best effort, don't block redirect
-        if (newApiKey && email) {
+        // Best effort, don't block the redirect
+        if (isNew && email) {
             sendEmail({
                 to:      email,
-                subject: 'Your SBOMix API Key',
+                subject: 'Welcome to SBOMix',
                 html: `
 <!DOCTYPE html><html><body style="background:#0d1117;color:#e6edf3;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;padding:40px;max-width:560px;margin:0 auto">
 <h1 style="font-size:22px;font-weight:700;margin-bottom:6px">Welcome to <span style="color:#3fb950">SBOMix</span></h1>
-<p style="color:#8b949e;margin-bottom:28px">You signed in with GitHub. Here is your API key.</p>
-<p style="margin-bottom:10px;font-weight:600">Your API key</p>
-<div style="background:#161b22;border:1px solid #30363d;border-radius:8px;padding:16px 20px;font-family:monospace;font-size:13px;word-break:break-all;color:#3fb950;margin-bottom:6px">${newApiKey}</div>
-<p style="color:#8b949e;font-size:12px;margin-bottom:28px">Save this key — it won't be shown again.</p>
+<p style="color:#8b949e;margin-bottom:28px">You signed in with GitHub and your account is ready. To upload SBOMs, create an API key under API Keys in the dashboard.</p>
 <p><a href="${APP_URL}/dashboard" style="background:#238636;color:#fff;padding:12px 24px;border-radius:6px;text-decoration:none;font-weight:600">Open dashboard</a></p>
 </body></html>`,
             }).catch(() => {});
-        } else if (newApiKey) {
-            // New org but no email (GitHub user with private email) — show key on dashboard
-            // Key is accessible from the dashboard key-management page
         }
 
         const sessionToken = await createSession(orgId);

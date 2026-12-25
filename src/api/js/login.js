@@ -9,6 +9,8 @@ if (err) {
     ? 'Invalid login link.'
     : err === 'github_token' || err === 'github_user'
     ? 'GitHub sign-in failed — please try again.'
+    : err === 'account_conflict'
+    ? 'Your SBOMix account is linked to a different GitHub account. Sign in with your email below.'
     : 'Something went wrong — please try again.';
 }
 

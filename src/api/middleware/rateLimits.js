@@ -63,6 +63,16 @@ const authLimiter = rateLimit({
     message: { error: 'Too many auth attempts — try again in an hour' },
 });
 
+// Sign-up links and the GitHub callback are pages outside /api/, so apiLimiter
+// does not cover them.
+const pageLimiter = rateLimit({
+    windowMs: 60 * 60 * 1000,
+    max: 30,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'Too many attempts. Try again in an hour.' },
+});
+
 // AI explain calls a paid model. Counted per org, so one org on many IPs still has
 // one budget. Runs after requireScope, which sets req.org.
 const explainLimiter = rateLimit({
@@ -74,4 +84,4 @@ const explainLimiter = rateLimit({
     message: { error: 'AI explain limit reached (10 an hour). Try again later.' },
 });
 
-module.exports = { apiLimiter, ingestLimiter, registerLimiter, resendKeyLimiter, scanLimiter, loginLimiter, authLimiter, explainLimiter };
+module.exports = { apiLimiter, ingestLimiter, registerLimiter, resendKeyLimiter, scanLimiter, loginLimiter, authLimiter, pageLimiter, explainLimiter };
