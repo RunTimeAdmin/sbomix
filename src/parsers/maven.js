@@ -1,6 +1,7 @@
 'use strict';
 
 const fs   = require('fs');
+const os   = require('os');
 const path = require('path');
 const { XMLParser, XMLValidator } = require('fast-xml-parser');
 const { spawnSync }     = require('child_process');
@@ -33,15 +34,10 @@ function parsePomXml(filePath, opts = {}) {
     if (XMLValidator.validate(xml) !== true) directDeps.push(unreadPart('maven'));
 
     if (opts.resolveMaven === true) {
-        const mvnResult = tryMvnDependencyList(path.dirname(filePath));
-        if (mvnResult) return mergeMvnOutput(mvnResult, directDeps);
-        if (directDeps.length > 0) {
-            process.stderr.write(
-                `[sbomix] maven: mvn not found or failed, returning ${directDeps.length} ` +
-                `declared deps only.\n`
-            );
-        }
-        return directDeps;
+        const { list, problem } = runMvnDependencyList(path.dirname(filePath));
+        if (!problem) return mergeMvnList(list, directDeps);
+        process.stderr.write(`[sbomix] maven: ${filePath}: ${problem}. Only its declared dependencies are listed.\n`);
+        return [...directDeps, unreadPart('maven')];
     }
 
     if (directDeps.length > 0) {
@@ -75,7 +71,8 @@ function buildProperties(proj) {
 // <properties> block of the project or of a profile
 function addProperties(props, part) {
     for (const [k, v] of Object.entries(part.properties || {})) {
-        props[k] = String(v);
+        const last = Array.isArray(v) ? v[v.length - 1] : v;   // set twice, the last one counts
+        props[k] = typeof last === 'object' ? last['#text'] : last;
     }
 }
 
@@ -201,57 +198,78 @@ function managementKey(dep, props) {
 
 // ── Optional: mvn dependency:list ────────────────────────────────────────
 
-function tryMvnDependencyList(projectDir) {
-    // Locate mvn on PATH (works on Windows + Unix)
-    const mvnCmd = process.platform === 'win32' ? 'mvn.cmd' : 'mvn';
+const MVN_TIMEOUT_MS = 600_000;   // the first run downloads every dependency
 
-    const result = spawnSync(
-        mvnCmd,
-        ['-q', '-B', 'dependency:list', '-DoutputAbsoluteArtifactFilename=false',
-         '-DincludeScope=runtime', '-f', 'pom.xml'],
-        { cwd: projectDir, encoding: 'utf8', timeout: 120_000, stdio: ['ignore', 'pipe', 'pipe'] }
-    );
+/**
+ * The output of `mvn dependency:list` for one pom.xml. Its modules have their own pom.xml,
+ * so they are left out (-N): Maven would write the list of each one over the last.
+ *
+ * @returns {{ list?: string, problem?: string }}
+ */
+function runMvnDependencyList(projectDir) {
+    const tmp  = fs.mkdtempSync(path.join(os.tmpdir(), 'sbomix-mvn-'));
+    const file = path.join(tmp, 'list.txt');
+    const args = ['-q', '-B', '-N', '-f', 'pom.xml', 'dependency:list', `-DoutputFile=${file}`];
+    const opts = { cwd: projectDir, timeout: MVN_TIMEOUT_MS, stdio: 'ignore' };
+    try {
+        const { status, error } = process.platform === 'win32' ? spawnMvnCmd(args, opts) : spawnSync('mvn', args, opts);
+        if (error?.code === 'ENOENT')    return { problem: 'mvn was not found' };
+        if (error?.code === 'ETIMEDOUT') return { problem: `mvn took longer than ${MVN_TIMEOUT_MS / 60_000} minutes` };
+        if (error || status !== 0) {
+            return { problem: 'mvn failed. Run "mvn dependency:list" there to see why. If it needs another module of the project, run "mvn install" first' };
+        }
+        // The project's own settings for the plugin can skip it or send the list elsewhere.
+        if (!fs.existsSync(file)) return { problem: 'mvn gave no list' };
+        return { list: fs.readFileSync(file, 'utf8') };
+    } finally {
+        // On Windows, a Maven that ran out of time can still have the file open.
+        try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* it's in the temp folder */ }
+    }
+}
 
-    if (result.status !== 0 || result.error) return null;
-    return result.stdout;
+// Windows runs a .cmd file only through a shell, which would take one from the project first.
+function spawnMvnCmd(args, opts) {
+    const mvn = (process.env.PATH || '').split(path.delimiter).filter(path.isAbsolute)
+        .map((dir) => path.join(dir, 'mvn.cmd')).find((file) => fs.existsSync(file));
+    if (!mvn) return { error: { code: 'ENOENT' } };
+    return spawnSync([mvn, ...args].map((arg) => `"${arg}"`).join(' '), { ...opts, shell: true });
 }
 
 /**
- * Parse `mvn dependency:list` output and merge with known direct deps. Maven knows the
- * versions that are not in pom.xml.
+ * Merge the list with the declared dependencies. Maven knows the versions that are not in
+ * pom.xml, and which profiles are on.
  *
- * Line format:
- *   [INFO]    groupId:artifactId:type:version:scope
+ * Line format, with the parts in brackets only on some lines:
+ *   groupId:artifactId:type[:classifier]:version:scope[ (optional)][ -- module name]
  */
-function mergeMvnOutput(stdout, directDeps) {
-    const directByPurl = new Map(directDeps.map(c => [c.purl, c]));
-    const components  = [];
-    const resolved    = new Set();
+function mergeMvnList(list, directDeps) {
+    const directByPurl = new Map(directDeps.map((c) => [c.purl, c]));
+    const listed   = new Map();
+    const resolved = new Set();
 
-    const pattern = /^\[INFO\]\s+([^:]+):([^:]+):[^:]+:([^:]+):(\w+)\s*$/;
+    const pattern = /^\s+([^\s:]+):([^\s:]+):[^\s:]+(?::[^\s:]+)?:([^\s:]+):(compile|runtime|provided|test|system)\b/;
 
-    for (const line of stdout.split('\n')) {
+    for (const line of list.split('\n')) {
+        if (!/^\s+\S/.test(line) || line.trim() === 'none') continue;   // a heading
         const m = line.match(pattern);
-        if (!m) continue;
-
-        const [, groupId, artifactId, version, scope] = m;
-        const isdev = scope === 'test' || scope === 'provided';
-        const comp  = createComponent({
+        const [, groupId, artifactId, version, scope] = m || [];
+        const comp = m ? createComponent({
             name:      `${groupId}/${artifactId}`,
             version,
             ecosystem: 'maven',
             hashes:    [],
             license:   null,
-            scope:     isdev ? 'dev' : 'required',
-        });
+            scope:     scope === 'test' || scope === 'provided' ? 'dev' : 'required',
+        }) : unreadPart('maven');
 
-        resolved.add(comp.name);
-        const direct = directByPurl.get(comp.purl);
-        if (direct) direct.scope = comp.scope;   // Maven knows which profiles are on
-        else components.push(comp);
+        // A package is listed once for each type and classifier.
+        if (listed.get(comp.purl)?.scope !== 'required') listed.set(comp.purl, comp);
+        if (!directByPurl.has(comp.purl)) resolved.add(comp.name);
     }
 
-    return [...directDeps.filter((c) => c.version !== UNKNOWN || !resolved.has(c.name)), ...components];
+    const declared = directDeps.filter((c) => c.version !== UNKNOWN || !resolved.has(c.name));
+    for (const comp of declared) comp.scope = listed.get(comp.purl)?.scope || comp.scope;
+    return [...declared, ...[...listed.values()].filter((c) => !directByPurl.has(c.purl))];
 }
 
 module.exports = { parsePomXml };
