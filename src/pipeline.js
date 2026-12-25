@@ -21,6 +21,9 @@ const { assessLicenses } = require('./licensePolicy');
 const { detectAILocal, enrichAIComponents, finalizeAIResult } = require('./aibom');
 const { buildAIBomDocument, attachToCycloneDX } = require('./ai/document');
 
+// These files don't name the packages that the listed ones bring along.
+const DIRECT_ONLY = new Set(['requirements', 'maven-pom']);
+
 /**
  * Generate SBOMs from a local directory.
  *
@@ -157,7 +160,8 @@ async function generateFromDirectory(dir, opts = {}) {
     }
 
     // 4. Generate only requested formats
-    const meta = { name, version, author: opts.author };
+    const incomplete = skippedFiles > 0 || lockFiles.some((lf) => DIRECT_ONLY.has(lf.type));
+    const meta = { name, version, author: opts.author, incomplete };
     let cyclonedx, spdx;
 
     if (wantCDX) {

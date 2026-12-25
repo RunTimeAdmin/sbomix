@@ -198,6 +198,8 @@ Syft and Trivy run via Docker in this benchmark, adding ~3–5s of startup overh
 ### SBOM Generation
 Produces fully-spec-compliant CycloneDX 1.6 and SPDX 2.3 with all CISA 2025 minimum elements: component name, version, supplier, purl, cryptographic hashes, license identifiers, dependency relationships, author, timestamp, and tool metadata.
 
+The CycloneDX file also says whether its package list is complete (`compositions`). It is `incomplete` when a package has version `unknown`, when a lock file was skipped, and for `requirements.txt` and `pom.xml`, which name only direct dependencies.
+
 ### Vulnerability Enrichment
 npm, PyPI, crates.io, Go, Maven, NuGet, RubyGems, Packagist, pub.dev and Swift packages are checked against the [OSV database](https://osv.dev). Severity, CVSS score, and fix version are included in the SBOM output. A package without an exact version (a range, a branch, a git URL) can't be checked; the scan prints how many it listed and sets `vulnDataIncomplete` in the `--json` summary. A lock file the scan skips sets it too. Unpinned lines in `requirements.txt`, Maven versions set by a parent POM and Swift packages pinned to a branch are listed with version `unknown`. If part of a `go.mod`, `requirements.txt`, `pom.xml`, `gradle.lockfile` or `Gemfile.lock` can't be read (a merge conflict, or a `-r other.txt` line), the SBOM has one package named `unknown` for it. JSON, TOML and pub lock files with a merge conflict in them are skipped whole.
 
@@ -542,7 +544,7 @@ When `api-url` and `api-key` are set, SBOMs are automatically pushed to your SBO
 | **Python** | `requirements.txt` | ⚠️ Direct only | Warns on missing transitives. Versions need `==` |
 | **Rust** | `Cargo.lock` | ✅ Full graph | SHA-256 checksums |
 | **Go** | `go.mod` + `go.sum` | ✅ All modules, no graph | Follows `replace`. Before Go 1.17, indirect modules come from `go.sum` |
-| **Java** | `pom.xml` | ✅ declared deps; `mvn` transitives with `--resolve-maven` | Resolves `${property}` vars |
+| **Java** | `pom.xml` | ✅ declared deps; `mvn` transitives with `--resolve-maven` | Resolves `${property}` vars. Includes build profiles; ones that are off by default have scope `optional` |
 | **Java** | `gradle.lockfile` | ✅ Full graph | Requires `--write-locks` |
 | **.NET** | `packages.lock.json` | ✅ Full graph | SHA-512 hashes |
 | **Ruby** | `Gemfile.lock` | ✅ Full graph | SHA-1 checksums via Bundler |

@@ -7,7 +7,7 @@ const { spawnSync }     = require('child_process');
 const { createComponent, unreadPart, UNKNOWN } = require('../component');
 
 // Values stay text: read as a number, version 2.10 is 2.1.
-const PARSER = new XMLParser({ ignoreAttributes: false, parseTagValue: false, isArray: (name) => name === 'dependency' });
+const PARSER = new XMLParser({ ignoreAttributes: false, parseTagValue: false, isArray: (name) => name === 'dependency' || name === 'profile' });
 
 /**
  * Parse a Maven pom.xml.
@@ -28,10 +28,7 @@ function parsePomXml(filePath, opts = {}) {
     if (!doc.project) throw new Error('not a pom.xml');
     const proj = doc.project;
 
-    // Resolve property variables like ${spring.version}
-    const props = buildProperties(proj);
-
-    const directDeps = parseDeclaredDeps(proj, props);
+    const directDeps = parseDeclaredDeps(proj);
     // Broken XML, such as a merge conflict, is read as far as possible.
     if (XMLValidator.validate(xml) !== true) directDeps.push(unreadPart('maven'));
 
@@ -61,7 +58,7 @@ function parsePomXml(filePath, opts = {}) {
 // ── Property resolution ────────────────────────────────────────────────────
 
 function buildProperties(proj) {
-    const props = {};
+    const props = Object.create(null);
 
     // Parent version as fallback
     if (proj.parent?.version) props['project.parent.version'] = proj.parent.version;
@@ -71,13 +68,15 @@ function buildProperties(proj) {
     if (version)              props['project.version']        = version;
     if (groupId)              props['project.groupId']        = groupId;
 
-    // <properties> block
-    const raw = proj.properties || {};
-    for (const [k, v] of Object.entries(raw)) {
+    addProperties(props, proj);
+    return props;
+}
+
+// <properties> block of the project or of a profile
+function addProperties(props, part) {
+    for (const [k, v] of Object.entries(part.properties || {})) {
         props[k] = String(v);
     }
-
-    return props;
 }
 
 function resolveValue(val, props) {
@@ -85,11 +84,48 @@ function resolveValue(val, props) {
     return String(val).replace(/\$\{([^}]+)\}/g, (_, key) => props[key] ?? `\${${key}}`);
 }
 
-// ── Parse <dependencies> section ─────────────────────────────────────────
+// ── Parse <dependencies> sections ────────────────────────────────────────
 
-function parseDeclaredDeps(proj, props) {
-    const raw = proj.dependencies?.dependency || [];
-    const mgmt = buildDependencyMgmt(proj, props);
+/**
+ * The dependencies of the project and of its build profiles. Which profiles are on depends
+ * on the build, so those that aren't by default have scope "optional".
+ */
+function parseDeclaredDeps(proj) {
+    const profiles  = proj.profiles?.profile || [];
+    const isDefault = (profile) => profile.activation?.activeByDefault === 'true';
+    const parts     = [proj, ...profiles.filter(isDefault)];
+
+    // A profile's own properties and versions go before the project's.
+    const props = buildProperties(proj);
+    for (const part of parts.slice(1)) addProperties(props, part);
+    const mgmt = Object.create(null);
+    for (const part of parts) addDependencyMgmt(mgmt, part, props);
+
+    const components = parts.flatMap((part) => parseDependencies(part, props, mgmt));
+    for (const profile of profiles) {
+        if (isDefault(profile) || !profile.dependencies) continue;
+        const ownProps = Object.create(props);
+        const ownMgmt  = Object.create(mgmt);
+        addProperties(ownProps, profile);
+        addDependencyMgmt(ownMgmt, profile, ownProps);
+        for (const comp of parseDependencies(profile, ownProps, ownMgmt)) {
+            components.push(comp.scope === 'required' ? { ...comp, scope: 'optional' } : comp);
+        }
+    }
+
+    // One package can be in several parts.
+    const scopes = ['dev', 'optional', 'required'];
+    const byPurl = new Map();
+    for (const comp of components) {
+        const known = byPurl.get(comp.purl);
+        if (!known) byPurl.set(comp.purl, comp);
+        else if (scopes.indexOf(comp.scope) > scopes.indexOf(known.scope)) known.scope = comp.scope;
+    }
+    return [...byPurl.values()];
+}
+
+function parseDependencies(part, props, mgmt) {
+    const raw = part.dependencies?.dependency || [];
     const components = [];
 
     for (const dep of raw) {
@@ -102,10 +138,7 @@ function parseDeclaredDeps(proj, props) {
         if (scope === 'import') continue;
 
         // Fall back to dependencyManagement version
-        if (!version || version.startsWith('${')) {
-            const key = `${groupId}:${artifactId}`;
-            version   = mgmt[key] || version;
-        }
+        if (!version) version = resolveValue(mgmt[managementKey(dep, props)], props);
 
         if (!groupId || !artifactId) {
             components.push(unreadPart('maven'));
@@ -129,16 +162,17 @@ function parseDeclaredDeps(proj, props) {
     return components;
 }
 
-function buildDependencyMgmt(proj, props) {
-    const mgmt = {};
-    const raw  = proj.dependencyManagement?.dependencies?.dependency || [];
-    for (const dep of raw) {
-        const g = resolveValue(dep.groupId,    props);
-        const a = resolveValue(dep.artifactId, props);
-        const v = resolveValue(dep.version,    props);
-        if (g && a && v) mgmt[`${g}:${a}`] = v;
+// Versions stay as written: a profile can change the property in one.
+function addDependencyMgmt(mgmt, part, props) {
+    for (const dep of part.dependencyManagement?.dependencies?.dependency || []) {
+        if (dep.version) mgmt[managementKey(dep, props)] = dep.version;
     }
-    return mgmt;
+}
+
+// Maven keeps a version for each type and classifier: a test-jar can have another than the jar.
+function managementKey(dep, props) {
+    return [dep.groupId, dep.artifactId, dep.type || 'jar', dep.classifier || '']
+        .map((value) => resolveValue(value, props)).join(':');
 }
 
 // ── Optional: mvn dependency:list ────────────────────────────────────────
