@@ -1,6 +1,6 @@
 {
   "name": "sbomix",
-  "version": "2.3.1",
+  "version": "2.4.0",
   "description": "Fast, accurate SBOM generation from GitHub repos and local lock files",
   "homepage": "https://sbomix.com",
   "repository": {
