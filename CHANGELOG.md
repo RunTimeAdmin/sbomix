@@ -13,6 +13,9 @@ Changes to the sbomix CLI, the GitHub Action and the self-hosted API.
 - Self-hosted API: the Docker image runs on Node 26, the current LTS (`node:26-alpine`, pinned by digest). Rebuild the image to pick it up. The `engines` floor stays at Node 22.12, so the CLI still runs on Node 22.
 - GitHub Action: it sets up Node 26 instead of Node 22. setup-node leaves that Node on the PATH for the rest of the job, so a later step in your workflow with no `setup-node` of its own now runs on Node 26.
 - Self-hosted API: every page the API serves loads its scripts from files under `/js/`, and the content security policy no longer allows inline scripts (`script-src 'self'`, plus unpkg.com on the docs page). The sign-up page's GitHub button gets its hover color from CSS; its old inline handlers were already blocked.
+- Self-hosted API: `docker compose` now stops with a message if `POSTGRES_PASSWORD` isn't set in `.env`. It used to fall back to `changeme`. If you never set one, your database was created with that password: put `POSTGRES_PASSWORD=changeme` in `.env` to start as before, or change the password in Postgres first and set the new one.
+- Self-hosted API: sign-up no longer emails the API key. The key is shown once, on the page that confirms your email. An account created with GitHub starts with no key; create one under API Keys in the dashboard.
+- AI-BOM signatures (Node API): `verifyDocument` and `verifyAIBomDocument` return `valid: true` only when you pass the signer's public key as `publicKey`. They used to trust the key inside the signature, which anyone who re-signs a changed document can replace. `pqcPublicKey` does the same for the post-quantum signature, and `requirePqc: true` refuses a document without a valid one. The signature covers the subject, components and lineage, not the threat, compliance or summary sections or the dates.
 
 ### Fixed
 
@@ -26,6 +29,9 @@ Changes to the sbomix CLI, the GitHub Action and the self-hosted API.
 - Hosted API: when a returning customer opens a checkout, a leftover subscription whose first payment was declined or abandoned has its invoice voided and is cancelled, so it can't be paid later outside Checkout and start billing unseen.
 - Dashboard: deleting an account no longer reports a failure after it worked, and Sign out returns to the login page.
 - Dashboard: coming back from Stripe after a payment or from Manage billing opens the dashboard. It used to show the login page, even though the payment had worked and the session was still valid. The same goes for a dashboard link opened from webmail.
+- GitHub sign-in: an email address with capital letters now finds the account registered with it, instead of opening a second one. An account already linked to one GitHub account no longer switches to another; sign in by email instead.
+- Self-hosted API: sign-up links and the GitHub callback are limited to 30 requests an hour per address, and a sign-up link opened twice at once creates one account without an error page.
+- AI-BOM signing: `SBOMIX_PQC_SIGN_CMD` also takes a JSON array, for a path or argument with a space in it.
 
 ## 2.1.0 (2026-12-23)
 
