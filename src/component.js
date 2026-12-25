@@ -5,7 +5,19 @@
  * One Component = one package (direct or transitive).
  */
 
-function makePurl(ecosystem, name, version) {
+// A git or tarball link in place of a name or version can hold an access token, so no
+// link goes into the SBOM. A package without a version counts as not checked.
+const isLink = (text) => /[/@]/.test(String(text));
+const safeVersion = (version) => (isLink(version) ? 'unknown' : version);
+function safeName(name) {
+    if (!String(name).includes('//')) return name;
+    const before = /^@?[^@]*/.exec(name)[0];   // "lib@git+https://..." -> "lib"
+    return before.includes('//') ? 'unknown' : before;
+}
+
+function makePurl(ecosystem, rawName, rawVersion) {
+    const name    = safeName(rawName);
+    const version = safeVersion(rawVersion);
     switch (ecosystem) {
         case 'npm': {
             // scoped packages: @scope/name -> pkg:npm/%40scope%2Fname@version
@@ -69,7 +81,9 @@ function parseIntegritySRI(integrity) {
  * @returns {object}
  */
 function createComponent(opts) {
-    const { name, version, ecosystem } = opts;
+    const { ecosystem } = opts;
+    const name    = safeName(opts.name);
+    const version = safeVersion(opts.version);
     const purl = makePurl(ecosystem, name, version);
     const hashes = [
         ...(opts.hashes || []),
