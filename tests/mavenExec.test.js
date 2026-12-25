@@ -93,6 +93,11 @@ describe('maven: mvn runs only on request', { skip: !POSIX && 'needs a POSIX she
             fs.writeFileSync(mvn, '#!/bin/sh\necho "[INFO]    org.slf4j:slf4j-api:jar:2.0.9:compile"\necho "[INFO]    g:a:jar:1.10:compile"\n');
             assert.deepEqual(list(), ['org.slf4j/slf4j-api@2.0.9', 'g/a@unknown', 'g/b@unknown']);
             assert.deepEqual(list({ resolveMaven: true }), ['org.slf4j/slf4j-api@2.0.9', 'g/b@unknown', 'g/a@1.10']);
+
+            const inProfile = (id) => `<dependency><groupId>g</groupId><artifactId>${id}</artifactId><version>1.10</version></dependency>`;
+            fs.writeFileSync(other, POM.replace('</project>', `<profiles><profile><dependencies>${inProfile('a')}${inProfile('c')}</dependencies></profile></profiles></project>`));
+            const scopes = parsePomXml(other, { resolveMaven: true }).map((c) => `${c.name} ${c.scope}`);
+            assert.deepEqual(scopes, ['org.slf4j/slf4j-api required', 'g/a required', 'g/c optional'], 'Maven lists what is on');
         } finally {
             fs.writeFileSync(mvn, script);
         }

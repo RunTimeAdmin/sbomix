@@ -544,7 +544,7 @@ When `api-url` and `api-key` are set, SBOMs are automatically pushed to your SBO
 | **Python** | `requirements.txt` | ⚠️ Direct only | Warns on missing transitives. Versions need `==` |
 | **Rust** | `Cargo.lock` | ✅ Full graph | SHA-256 checksums |
 | **Go** | `go.mod` + `go.sum` | ✅ All modules, no graph | Follows `replace`. Before Go 1.17, indirect modules come from `go.sum` |
-| **Java** | `pom.xml` | ✅ declared deps; `mvn` transitives with `--resolve-maven` | Resolves `${property}` vars. Includes build profiles; ones that are off by default have scope `optional` |
+| **Java** | `pom.xml` | ✅ declared deps; `mvn` transitives with `--resolve-maven` | Resolves `${property}` vars. Includes build profiles: what the default build doesn't have gets scope `optional` |
 | **Java** | `gradle.lockfile` | ✅ Full graph | Requires `--write-locks` |
 | **.NET** | `packages.lock.json` | ✅ Full graph | SHA-512 hashes |
 | **Ruby** | `Gemfile.lock` | ✅ Full graph | SHA-1 checksums via Bundler |
