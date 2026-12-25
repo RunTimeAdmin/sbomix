@@ -93,6 +93,12 @@ test('a file that is not plain YAML, as pnpm writes it, counts as not checked', 
     assert.deepEqual(list(entry('').replace(/\n/g, '\r\n')), ['a@2.0.0']);
 });
 
+test('a file with merge conflict markers counts as not checked, also when it is valid YAML', () => {
+    const half = (name) => `{lockfileVersion: '9.0', packages: {${name}: {${SRI}}}, snapshots: {${name}: {}}`;
+    const text = `<<<<<<< a\n--- ${half('a@1.0.0')}, x: "\n=======\n${half('b@1.0.0')},\n>>>>>>> b\n#" , k: 1\n}\n`;
+    assert.deepEqual(list(text), ['a@1.0.0', 'unknown@unknown']);
+});
+
 test('each YAML document is read by its own format', () => {
     const second = v9(' {}', `\n  a@1.0.0: {${SRI}}`);
     assert.deepEqual(list(`---\nlockfileVersion: '6.0'\npackages:\n  /b@1.0.0: {${SRI}}\n---\n${second}`), ['a@1.0.0', 'b@1.0.0']);
