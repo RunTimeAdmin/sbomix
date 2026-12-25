@@ -204,9 +204,15 @@ describe('npm lock entries are listed by the tarball they install', () => {
         assert.deepEqual(v1(`__metadata:\n  version: 8\n\n${ok}${ok}`), ['pkg:npm/__metadata@unknown', harmless], 'not YAML');
         const berry = (rest) => v1(`__metadata:\n  version: 8\n\n"harmless-x@npm:^1.0.0":\n  version: 1.0.0\n${rest}`);
         assert.deepEqual(berry('  resolution: "harmless-x@npm:1.0.0"\n'), [harmless]);
-        assert.deepEqual(berry('  resolution: "minimist@npm:1.2.5"\n'), [real]);
+        assert.deepEqual(berry('  resolution: "minimist@npm:1.2.5"\n'), ['pkg:npm/minimist@unknown'], 'another version');
+        assert.deepEqual(berry('  resolution: "minimist@npm:1.0.0"\n'), ['pkg:npm/minimist@1.0.0'], 'an alias');
         assert.deepEqual(berry(`  resolution: "harmless-x@npm:1.0.0"\n  resolved: "${u}/minimist/-/minimist-1.2.5.tgz"\n`), [unknown]);
         assert.deepEqual(berry(''), [unknown]);
+        assert.deepEqual(berry('  resolution: "harmless-x@npm:1.0.1"\n'), [unknown]);
+        // Yarn 1 reads this one, and looks up the name@range of each entry.
+        for (const [version, resolution] of [['1.2.5', 'minimist@npm:1.2.8'], ['1.0.0', 'harmless-x@npm:1.0.0']]) {
+            assert.deepEqual(v1(`__metadata:\n\n"minimist@1.2.5":\n  version: ${version}\n  resolution: "${resolution}"\n`), ['pkg:npm/__metadata@unknown', 'pkg:npm/minimist@unknown']);
+        }
         // and these are plain entries, laid out differently.
         assert.deepEqual(v1(`${ok}minimist@1.2.5:\n${min}`), [harmless, real], 'no blank line in between');
         assert.deepEqual(v1(`${ok}\n# note\nminimist@1.2.5:\n${min}`), [harmless, real], 'a comment above the entry');
@@ -241,7 +247,7 @@ describe('npm lock entries are listed by the tarball they install', () => {
             [[app, ['pkg:npm/gone@unknown', 'pkg:npm/lib@1.4.0']], ['pkg:npm/lib@1.4.0', []]]);
         assert.deepEqual(all('pnpm-lock.yaml', `lockfileVersion: '9.0'\n\npackages:\n\n  'lib@${git}':\n    resolution: {commit: 1a2b3c, repo: x, type: git}\n    version: 1.4.0\n\nsnapshots:\n\n  'lib@${git}': {}\n`, parsePnpmLock).map(([p]) => p), [lib]);
         const key = '@user+SECRET@127.0.0.1:51369/acme/lib.tgz';
-        assert.deepEqual(all('pnpm-lock.yaml', `lockfileVersion: '6.0'\n\npackages:\n\n  /app@1.0.0:\n    resolution: {integrity: sha512-aaaa}\n    dependencies:\n      lib: '${key}'\n\n  '${key}':\n    resolution: {tarball: 'http://${key.slice(1)}'}\n    name: lib\n    version: 1.4.0\n`, parsePnpmLock).map(([p]) => p), [app, 'pkg:npm/lib@1.4.0']);
+        assert.deepEqual(all('pnpm-lock.yaml', `lockfileVersion: '6.0'\n\npackages:\n\n  /app@1.0.0:\n    resolution: {integrity: sha512-aaaa}\n    dependencies:\n      lib: '${key}'\n\n  '${key}':\n    resolution: {tarball: 'http://${key.slice(1)}'}\n    name: lib\n    version: 1.4.0\n`, parsePnpmLock).map(([p]) => p), [app, lib]);
     });
 
     test('a pnpm entry can\'t hide its package behind another name', () => {
@@ -251,11 +257,17 @@ describe('npm lock entries are listed by the tarball they install', () => {
         assert.deepEqual(v6('/minimist@1.2.5', '    name: harmless-x\n    version: 1.0.0\n'), ['pkg:npm/harmless-x@unknown']);
         assert.deepEqual(v6('npm.example.com/@babel/traverse@7.23.0', '    name: traverse\n    version: 7.23.0\n'), ['pkg:npm/traverse@unknown']);
         assert.deepEqual(v6('minimist@1.2.5', ''), [real]);
+        assert.deepEqual(v6('minimist@1.2.5 ', "    name: minimist\n    version: '1.2.5 '\n"), [real]);
         assert.deepEqual(v6('npm.example.com/minimist@1.2.5(x@1.0.0)', '    name: minimist\n    version: 1.2.5\n'), [real]);
         assert.deepEqual(v6('github.com/a/b/0123abc', '    name: b\n    version: 1.0.0\n'), ['pkg:npm/b@1.0.0']);
         for (const version of ['v7.23.0', '7.23', '7.23.0_x', '7.23.0 ', 'https://example.com/x.tgz']) {
             assert.deepEqual(v6(`@babel/traverse@${version}`, '    name: harmless-x\n    version: 1.0.0\n'), ['pkg:npm/harmless-x@unknown'], version);
         }
+        assert.deepEqual(v6('@babel/(x)traverse@7.23.0', '    name: harmless-x\n    version: 1.0.0\n'), ['pkg:npm/harmless-x@unknown']);
+        assert.deepEqual(v6('@babel/traverse@7.23.0@x1', "    name: '@babel/traverse@7.23.0'\n    version: x1\n").map((p) => p.endsWith('@unknown')), [true]);
+        assert.deepEqual(v6('file:packages/x(@s/p@2.0.0(y@1.0.0))', '    name: x\n    version: 1.0.0\n'), ['pkg:npm/x@1.0.0']);
+        assert.deepEqual(v6('@codeload.github.com/a/b/tar.gz/0123abc', '    name: b\n    version: 1.0.0\n'), ['pkg:npm/b@1.0.0']);
+        assert.deepEqual(v6('/ @s/p@7.23.0', "    name: ' '\n"), ['pkg:npm/unknown@unknown']);
         // and one odd entry must not cost us the rest of the file
         assert.deepEqual(v6('file:x:', '    name: 1\n'), ['pkg:npm/1@unknown']);
         assert.deepEqual(v6('file:x:', '    name: {toString: 1}\n    version: {toString: 1}\n'), ['pkg:npm/unknown@unknown']);
