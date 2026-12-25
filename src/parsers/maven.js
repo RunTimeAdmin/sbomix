@@ -15,7 +15,7 @@ const PARSER = new XMLParser({ ignoreAttributes: false, parseTagValue: false, is
  *
  * Strategy:
  *  1. Always parse pom.xml for declared (direct) dependencies.
- *  2. Only when opts.resolveMaven is true, run `mvn dependency:list` for the
+ *  2. Only when opts.resolveMaven is true, run `mvn dependency:tree` for the
  *     full transitive graph. Maven executes code from the project it runs in
  *     (.mvn/jvm.config, extensions, plugins), so this must never happen on a
  *     scan by default: the project may be an untrusted clone.
@@ -34,10 +34,13 @@ function parsePomXml(filePath, opts = {}) {
     if (XMLValidator.validate(xml) !== true) directDeps.push(unreadPart('maven'));
 
     if (opts.resolveMaven === true) {
-        const { list, problem } = runMvnDependencyList(path.dirname(filePath));
-        if (!problem) return mergeMvnList(list, directDeps);
-        process.stderr.write(`[sbomix] maven: ${filePath}: ${problem}. Only its declared dependencies are listed.\n`);
-        return [...directDeps, unreadPart('maven')];
+        const { tree, problem } = runMvnDependencyTree(path.dirname(filePath));
+        if (problem) {
+            process.stderr.write(`[sbomix] maven: ${filePath}: ${problem}. Only its declared dependencies are listed.\n`);
+            return [...directDeps, unreadPart('maven')];
+        }
+        if (hasTreeFilter(proj)) directDeps.push(unreadPart('maven'));
+        return mergeMvnTree(tree, directDeps);
     }
 
     if (directDeps.length > 0) {
@@ -196,20 +199,24 @@ function managementKey(dep, props) {
         .map((value) => resolveValue(value, props)).join(':');
 }
 
-// ── Optional: mvn dependency:list ────────────────────────────────────────
+// ── Optional: mvn dependency:tree ────────────────────────────────────────
 
 const MVN_TIMEOUT_MS = 600_000;   // the first run downloads every dependency
 
 /**
- * The output of `mvn dependency:list` for one pom.xml. Its modules have their own pom.xml,
- * so they are left out (-N): Maven would write the list of each one over the last.
+ * The output of `mvn dependency:tree` for one pom.xml. Its modules have their own pom.xml,
+ * so they are left out (-N): Maven would write the tree of each one over the last.
  *
- * @returns {{ list?: string, problem?: string }}
+ * A package that can't be found has no dependencies in the tree, and nothing says so.
+ * dependency:list, which runs first, fails then. Its own list is written over, because the
+ * settings a project has for copying dependencies (excludeTransitive and others) shorten it.
+ *
+ * @returns {{ tree?: string, problem?: string }}
  */
-function runMvnDependencyList(projectDir) {
+function runMvnDependencyTree(projectDir) {
     const tmp  = fs.mkdtempSync(path.join(os.tmpdir(), 'sbomix-mvn-'));
-    const file = path.join(tmp, 'list.txt');
-    const args = ['-q', '-B', '-N', '-f', 'pom.xml', 'dependency:list', `-DoutputFile=${file}`];
+    const file = path.join(tmp, 'tree.txt');
+    const args = ['-q', '-B', '-N', '-f', 'pom.xml', 'dependency:list', 'dependency:tree', `-DoutputFile=${file}`];
     const opts = { cwd: projectDir, timeout: MVN_TIMEOUT_MS, stdio: 'ignore' };
     try {
         const { status, error } = process.platform === 'win32' ? spawnMvnCmd(args, opts) : spawnSync('mvn', args, opts);
@@ -218,9 +225,10 @@ function runMvnDependencyList(projectDir) {
         if (error || status !== 0) {
             return { problem: 'mvn failed. Run "mvn dependency:list" there to see why. If it needs another module of the project, run "mvn install" first' };
         }
-        // The project's own settings for the plugin can skip it or send the list elsewhere.
-        if (!fs.existsSync(file)) return { problem: 'mvn gave no list' };
-        return { list: fs.readFileSync(file, 'utf8') };
+        // The project's own settings can skip the tree, write it elsewhere or in another format.
+        // As text, it starts with the project itself.
+        const tree = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+        return /^([^\s:]+:){3}[^\s:]+\s*(\n|$)/.test(tree) ? { tree } : { problem: 'mvn gave no dependency tree' };
     } finally {
         // On Windows, a Maven that ran out of time can still have the file open.
         try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* it's in the temp folder */ }
@@ -229,28 +237,38 @@ function runMvnDependencyList(projectDir) {
 
 // Windows runs a .cmd file only through a shell, which would take one from the project first.
 function spawnMvnCmd(args, opts) {
-    const mvn = (process.env.PATH || '').split(path.delimiter).filter(path.isAbsolute)
+    const mvn = (process.env.PATH || '').replaceAll('"', '').split(path.delimiter).filter(path.isAbsolute)
         .map((dir) => path.join(dir, 'mvn.cmd')).find((file) => fs.existsSync(file));
     if (!mvn) return { error: { code: 'ENOENT' } };
     return spawnSync([mvn, ...args].map((arg) => `"${arg}"`).join(' '), { ...opts, shell: true });
 }
 
+// Whether the project has settings that leave packages out of the tree.
+// shortcut: a parent POM outside the project isn't looked at, read the effective POM if one does this
+function hasTreeFilter(proj) {
+    const isSet = (settings) => ['scope', 'includes', 'excludes'].some((name) => settings?.[name] !== undefined);
+    return [proj, ...(proj.profiles?.profile || [])].some((part) => {
+        const plugins = [part.build?.plugins?.plugin, part.build?.pluginManagement?.plugins?.plugin].flat();
+        return isSet(part.properties) || plugins.some((plugin) => plugin?.artifactId === 'maven-dependency-plugin'
+            && [plugin, ...[plugin.executions?.execution].flat().filter((e) => e?.id === 'default-cli')].some((p) => isSet(p.configuration)));
+    });
+}
+
 /**
- * Merge the list with the declared dependencies. Maven knows the versions that are not in
+ * Merge the tree with the declared dependencies. Maven knows the versions that are not in
  * pom.xml, and which profiles are on.
  *
  * Line format, with the parts in brackets only on some lines:
- *   groupId:artifactId:type[:classifier]:version:scope[ (optional)][ -- module name]
+ *   |  +- groupId:artifactId:type[:classifier]:version:scope[ (optional)]
  */
-function mergeMvnList(list, directDeps) {
+function mergeMvnTree(tree, directDeps) {
     const directByPurl = new Map(directDeps.map((c) => [c.purl, c]));
     const listed   = new Map();
     const resolved = new Set();
 
-    const pattern = /^\s+([^\s:]+):([^\s:]+):[^\s:]+(?::[^\s:]+)?:([^\s:]+):(compile|runtime|provided|test|system)\b/;
+    const pattern = /^[^\w(]+(\w[^\s:]*):([^\s:]+):[^\s:]+(?::[^\s:]+)?:([^\s:]+):(compile|runtime|provided|test|system)\b/;
 
-    for (const line of list.split('\n')) {
-        if (!/^\s+\S/.test(line) || line.trim() === 'none') continue;   // a heading
+    for (const line of tree.trimEnd().split('\n').slice(1)) {
         const m = line.match(pattern);
         const [, groupId, artifactId, version, scope] = m || [];
         const comp = m ? createComponent({
