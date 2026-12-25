@@ -101,9 +101,17 @@ function slimComponent(c) {
 
 /**
  * Verify a previously-built AI BOM document end to end.
- * @returns {{ lineage: object, signature: object|null }}
+ *
+ * The signature covers the subject, components and lineage. It does not cover
+ * the threats, compliance, agentic or summary sections, or the dates, so a valid
+ * signature says nothing about those.
+ *
+ * @param {object} doc
+ * @param {object} [opts] - the signer's keys and policy, see verifyDocument in ./sign
+ * @returns {{ lineage: object, signature: object|null }} signature is null when
+ *          the document is unsigned; treat that as a failure if you expect one
  */
-function verifyAIBomDocument(doc) {
+function verifyAIBomDocument(doc, opts) {
     const lineage = verifyLineage(doc.lineage || []);
     let signature = null;
     if (doc.signature) {
@@ -114,7 +122,7 @@ function verifyAIBomDocument(doc) {
             lineage:     doc.lineage,
             components:  doc.components,
         };
-        signature = verifyDocument(signable, doc.signature);
+        signature = verifyDocument(signable, doc.signature, opts);
     }
     return { lineage, signature };
 }

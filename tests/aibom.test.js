@@ -5,7 +5,8 @@ const assert   = require('node:assert');
 
 const { canonicalize, canonicalHash } = require('../src/ai/canonical');
 const { buildLineage, verifyLineage, chainHead } = require('../src/ai/lineage');
-const { generateClassicalKeyPair, signDocument, verifyDocument, capabilities } = require('../src/ai/sign');
+const crypto = require('node:crypto');
+const { generateClassicalKeyPair, signDocument, verifyDocument, capabilities, NATIVE_PQC_ALG } = require('../src/ai/sign');
 const { buildAIBomDocument, verifyAIBomDocument, serializeAIBom, attachToCycloneDX } = require('../src/ai/document');
 const { assessCompliance } = require('../src/ai/compliance');
 const { exportAIBom } = require('../src/ai/exporters');
@@ -70,7 +71,7 @@ test('signDocument + verifyDocument round-trips', () => {
     const keys = generateClassicalKeyPair();
     const doc  = { hello: 'world', n: 42 };
     const sig  = signDocument(doc, { classicalPrivateKey: keys.privateKey, classicalPublicKey: keys.publicKey });
-    const res  = verifyDocument(doc, sig);
+    const res  = verifyDocument(doc, sig, { publicKey: keys.publicKey });
     assert.strictEqual(res.valid, true);
     assert.strictEqual(res.classical, true);
 });
@@ -79,7 +80,56 @@ test('verifyDocument rejects a modified document', () => {
     const keys = generateClassicalKeyPair();
     const doc  = { hello: 'world' };
     const sig  = signDocument(doc, { classicalPrivateKey: keys.privateKey, classicalPublicKey: keys.publicKey });
-    assert.strictEqual(verifyDocument({ hello: 'tampered' }, sig).valid, false);
+    assert.strictEqual(verifyDocument({ hello: 'tampered' }, sig, { publicKey: keys.publicKey }).valid, false);
+});
+
+test('verifyDocument refuses a changed document signed again with another key', () => {
+    const signer = generateClassicalKeyPair();
+    const forger = generateClassicalKeyPair();
+    const forged = signDocument({ hello: 'tampered' }, { classicalPrivateKey: forger.privateKey, classicalPublicKey: forger.publicKey });
+    assert.strictEqual(verifyDocument({ hello: 'tampered' }, forged, { publicKey: signer.publicKey }).valid, false);
+    // With no key from the caller, the embedded one matches but is not trusted.
+    const res = verifyDocument({ hello: 'tampered' }, forged);
+    assert.strictEqual(res.classical, true);
+    assert.strictEqual(res.valid, false);
+    assert.match(res.reason, /no trusted public key/);
+});
+
+test('requirePqc refuses a missing or unverifiable PQC signature', () => {
+    const keys = generateClassicalKeyPair();
+    const doc  = { a: 1 };
+    const sig  = signDocument(doc, { classicalPrivateKey: keys.privateKey }, { hybrid: false });
+    const opts = { publicKey: keys.publicKey, requirePqc: true };
+    assert.strictEqual(verifyDocument(doc, sig, { publicKey: keys.publicKey }).valid, true);
+    assert.strictEqual(verifyDocument(doc, sig, opts).valid, false);
+    const withPqc = { ...sig, pqc: { algorithm: 'ML-DSA-65', value: 'AAAA', publicKey: 'embedded' } };
+    assert.strictEqual(verifyDocument(doc, withPqc, opts).pqc, 'unverifiable', 'an embedded PQC key is not trusted either');
+    assert.strictEqual(verifyDocument(doc, withPqc, opts).valid, false);
+});
+
+test('a native PQC signature verifies only against the key the caller gives', (t) => {
+    if (!NATIVE_PQC_ALG) return t.skip('this Node has no ML-DSA');
+    const pair = () => crypto.generateKeyPairSync(NATIVE_PQC_ALG, {
+        publicKeyEncoding: { type: 'spki', format: 'pem' }, privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    });
+    const keys = generateClassicalKeyPair();
+    const pqc  = pair();
+    const doc  = { a: 1 };
+    const sig  = signDocument(doc, { classicalPrivateKey: keys.privateKey, pqcPrivateKey: pqc.privateKey, pqcPublicKey: pqc.publicKey });
+    const opts = { publicKey: keys.publicKey, requirePqc: true };
+    assert.strictEqual(verifyDocument(doc, sig, { ...opts, pqcPublicKey: pqc.publicKey }).valid, true);
+    assert.strictEqual(verifyDocument(doc, sig, { ...opts, pqcPublicKey: pair().publicKey }).valid, false);
+});
+
+test('SBOMIX_PQC_SIGN_CMD takes a JSON array, so paths and arguments can hold spaces', (t) => {
+    const before = process.env.SBOMIX_PQC_SIGN_CMD;
+    t.after(() => { if (before === undefined) delete process.env.SBOMIX_PQC_SIGN_CMD; else process.env.SBOMIX_PQC_SIGN_CMD = before; });
+    const keys = generateClassicalKeyPair();
+    const sign = () => signDocument({ a: 1 }, { classicalPrivateKey: keys.privateKey }).pqc.value;
+    process.env.SBOMIX_PQC_SIGN_CMD = JSON.stringify([process.execPath, '-p', '"two words"']);
+    assert.strictEqual(sign(), 'two words');
+    process.env.SBOMIX_PQC_SIGN_CMD = 'node  -p 1+1';
+    assert.strictEqual(sign(), '2', 'the plain form still works');
 });
 
 test('signDocument records PQC as unavailable honestly on OpenSSL 3.0', () => {
@@ -121,7 +171,7 @@ test('buildAIBomDocument produces a verifiable signed attestation', () => {
         aiComponents, threats, meta: { name: 'app', version: '1.0' },
         keys: { classicalPrivateKey: keys.privateKey, classicalPublicKey: keys.publicKey },
     });
-    const v = verifyAIBomDocument(doc);
+    const v = verifyAIBomDocument(doc, { publicKey: keys.publicKey });
     assert.strictEqual(v.lineage.valid, true);
     assert.strictEqual(v.signature.valid, true);
 });
@@ -133,7 +183,7 @@ test('tampering an assembled AI BOM breaks lineage and signature', () => {
         keys: { classicalPrivateKey: keys.privateKey, classicalPublicKey: keys.publicKey },
     });
     doc.lineage[0].actor = 'attacker';
-    const v = verifyAIBomDocument(doc);
+    const v = verifyAIBomDocument(doc, { publicKey: keys.publicKey });
     assert.strictEqual(v.lineage.valid, false);
     assert.strictEqual(v.signature.valid, false);
 });
