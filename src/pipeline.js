@@ -9,6 +9,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { UNKNOWN } = require('./component');
 const { detect, detectDockerfiles } = require('./parsers/detect');
 const { parseLockFile } = require('./parsers/index');
 const { parseDockerfile } = require('./parsers/dockerfile');
@@ -73,6 +74,7 @@ async function generateFromDirectory(dir, opts = {}) {
     // 2. Parse all lock files
     const parsed = [];
     const ecosystemsFound = new Set();
+    const withTree = new Set();   // the pom.xml files that Maven gave everything for
     let skippedFiles = 0;
     for (const lf of lockFiles) {
         // One malformed lock file (a broken test fixture, a vendored sample, an
@@ -82,6 +84,8 @@ async function generateFromDirectory(dir, opts = {}) {
             const comps = parseLockFile(lf, { resolveMaven: opts.resolveMaven === true });
             parsed.push(...comps);
             ecosystemsFound.add(lf.ecosystem);
+            // Without Maven's tree, or with one that isn't whole, there is a package named "unknown".
+            if (lf.type === 'maven-pom' && opts.resolveMaven === true && !comps.some((c) => c.name === UNKNOWN)) withTree.add(lf);
         } catch (err) {
             skippedFiles++;
             // A parser's message can quote the file, and so a token in it. Only the size cap's
@@ -223,7 +227,7 @@ async function generateFromDirectory(dir, opts = {}) {
             vulnDataIncomplete: runVulns && (skippedFiles > 0 || osv?.incomplete === true),   // some packages were not checked
             baseImageVulns: baseVulnCount,
             baseImageCritical: baseCriticalCount,
-            qualityScore: computeQualityScore(allComponents, lockFiles),
+            qualityScore: computeQualityScore(allComponents, lockFiles, withTree),
             licenseCompliance,
             dockerFindings,
             dockerHigh,
@@ -360,9 +364,9 @@ function makeContainerComponent(img) {
  * 25 pts  — all components have a valid purl
  * 25 pts  — all components have at least one hash
  * 25 pts  — all components have a known license (not NOASSERTION)
- * 25 pts  — all lock files are high-fidelity (not requirements.txt fallbacks)
+ * 25 pts  — all lock files are high-fidelity (not requirements.txt, or pom.xml without Maven's tree)
  */
-function computeQualityScore(components, lockFiles) {
+function computeQualityScore(components, lockFiles, withTree) {
     // Only score library components — container and AI components are tracked separately
     const libs = components.filter((c) => c.ecosystem !== 'container' && c.ecosystem !== 'ai');
     if (!libs.length) return 0;
@@ -375,7 +379,7 @@ function computeQualityScore(components, lockFiles) {
         if (hasLicense(c)) withLicense++;
     }
 
-    const weakCount = lockFiles.filter((lf) => lf.type === 'requirements').length;
+    const weakCount = lockFiles.filter((lf) => DIRECT_ONLY.has(lf.type) && !withTree.has(lf)).length;
     const strongFraction = lockFiles.length > 0
         ? (lockFiles.length - weakCount) / lockFiles.length
         : 1;

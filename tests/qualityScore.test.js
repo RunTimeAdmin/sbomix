@@ -1,6 +1,7 @@
 'use strict';
 
-// The last 25 points of the quality score are for lock files, and requirements.txt isn't one.
+// The last 25 points of the quality score are for lock files. requirements.txt and pom.xml aren't
+// lock files. For pom.xml with --resolve-maven, see mavenExec.test.js.
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -23,15 +24,18 @@ async function score(files) {
 }
 
 const REQUIREMENTS = 'django==4.2.0\n';
+const POM = '<project><dependencies><dependency><groupId>g</groupId><artifactId>a</artifactId><version>1.0</version></dependency></dependencies></project>';
 const POETRY = '[[package]]\nname = "django"\nversion = "4.2.0"\n';
 
 // Without hashes and licenses, 25 points for the purl are left, and up to 25 for the files.
-test('requirements.txt gets no points for a lock file', async () => {
+test('requirements.txt and pom.xml get no points for a lock file', async () => {
     assert.equal(await score({ 'poetry.lock': POETRY }), 50);
     assert.equal(await score({ 'requirements.txt': REQUIREMENTS }), 25);
+    assert.equal(await score({ 'pom.xml': POM }), 25);
 });
 
 test('a project gets points for the share of its files that are lock files', async () => {
     assert.equal(await score({ 'a/poetry.lock': POETRY, 'b/requirements.txt': REQUIREMENTS }), 38);
+    assert.equal(await score({ 'a/poetry.lock': POETRY, 'b/poetry.lock': POETRY, 'c/pom.xml': POM, 'd/pom.xml': POM }), 38);
     assert.equal(await score({ 'poetry.lock': POETRY, 'requirements.txt': REQUIREMENTS }), 50);   // only the lock file is read
 });

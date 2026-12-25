@@ -106,6 +106,18 @@ describe('maven: --resolve-maven', () => {
         assert.equal(messages.includes('text of its own'), false);
     });
 
+    test('pom.xml counts as a lock file in the quality score only with a whole tree', async () => {
+        const score = async (opts) => (await generateFromDirectory(projDir, { ...NO_NETWORK, ...opts })).stats.qualityScore;
+        const tree = treeOf('org.slf4j:slf4j-api:jar:2.0.9:compile');
+        assert.equal(await score({}), 25);
+        answer({ tree });
+        assert.equal(await score({ resolveMaven: true }), 50);
+        answer({ tree, exit: 1 });
+        assert.equal(await score({ resolveMaven: true }), 25);
+        answer({ tree: `${tree}something else\n` });
+        assert.equal(await score({ resolveMaven: true }), 25);
+    });
+
     test('every kind of line in a tree', () => {
         writePom('<artifactId>x</artifactId>');
         answer({ tree: treeOf(
