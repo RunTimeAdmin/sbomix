@@ -32,9 +32,10 @@ const PACKAGE_NAME = /^(?:@[\w.~-]+\/)?[\w.~!*'()-]+$/;
 // v3 (and v2 which also has packages)
 function parseV3(data) {
     const packages = data.packages || {};
-    // Build path -> component map (path used for dependency resolution)
-    const byPath = new Map();
-    const others = [];
+    const byPath  = new Map();
+    const folders = new Map([['', newFolder()]]);   // "node_modules/a/" -> what linkPackages needs
+    const others  = [];
+    const folderAt = (dir) => folders.get(dir) || folders.set(dir, newFolder()).get(dir);
 
     for (const [path, pkg] of Object.entries(packages)) {
         if (path === '' || (pkg.link && !pkg.version)) continue;   // a link to a workspace has no version
@@ -67,55 +68,68 @@ function parseV3(data) {
             description: pkg.description || '',
             homepage: pkg.homepage || '',
         });
-        // Stash for graph resolution
-        comp._requires = {
-            ...(pkg.dependencies || {}),
-            ...(pkg.optionalDependencies || {}),
-        };
         byPath.set(path, comp);
+        const requires = { ...(pkg.dependencies || {}), ...(pkg.optionalDependencies || {}) };
+        Object.assign(folderAt(`${path}/`), { comp, requires });
+        const at = path.lastIndexOf('node_modules/');
+        if (at === 0 || path[at - 1] === '/') folderAt(path.slice(0, at)).packages.push([path.slice(at + 'node_modules/'.length), comp]);
     }
-    linkPackages(byPath);
+
+    // Sorted, a folder comes right before everything inside it.
+    const above = [];
+    for (const dir of [...folders.keys()].sort()) {
+        while (above.length && !dir.startsWith(above.at(-1))) above.pop();
+        if (above.length) folders.get(above.at(-1)).inside.push(folders.get(dir));
+        above.push(dir);
+    }
+    linkPackages(folders.get(''));
 
     return [...byPath.values(), ...others];
 }
 
-/**
- * Resolve the names in `_requires` to purls the way Node does: the nearest node_modules
- * folder that has the package, going up from its own.
- */
-function linkPackages(byPath) {
-    const folderOf = (path) => path.slice(0, path.lastIndexOf('node_modules/'));
-    const folders  = new Set([...byPath.keys()].filter((path) => path.includes('node_modules/')).map(folderOf));
+// `packages` are the [name, component] pairs in its node_modules, `inside` the folders below it.
+function newFolder() {
+    return { packages: [], inside: [], comp: null, requires: {} };
+}
 
-    for (const [path, comp] of byPath) {
-        const above = [];   // "node_modules/a/", ..., "": those with a node_modules folder
-        // No system has paths this long, and going up one takes time.
-        for (let dir = path.length > 4096 ? '' : `${path}/`; ; dir = dir.slice(0, dir.lastIndexOf('/', dir.length - 2) + 1)) {
-            if (folders.has(dir)) above.push(dir);
-            if (!dir) break;
+/**
+ * Link each package to what it requires the way Node finds it: in the nearest node_modules
+ * folder going up from its own. `nearest` has name -> [component, the one it hides].
+ */
+function linkPackages(root) {
+    const nearest = new Map();
+    const todo    = [root];
+    while (todo.length) {
+        const folder = todo.at(-1);
+        if (folder.isOpen) {   // everything inside is done
+            for (const [name] of folder.packages) nearest.set(name, nearest.get(name)[1]);
+            todo.pop();
+            continue;
         }
-        for (const depName of Object.keys(comp._requires)) {
-            const dir = above.find((d) => byPath.has(`${d}node_modules/${depName}`));
-            if (dir !== undefined) comp.dependsOn.push(byPath.get(`${dir}node_modules/${depName}`).purl);
+        folder.isOpen = true;
+        for (const [name, dep] of folder.packages) nearest.set(name, [dep, nearest.get(name)]);
+        for (const name of Object.keys(folder.requires)) {
+            const dep = nearest.get(name)?.[0];
+            if (dep) folder.comp.dependsOn.push(dep.purl);
         }
-        delete comp._requires;
+        for (const inner of folder.inside) todo.push(inner);
     }
 }
 
 // v1: nested dependencies tree
 function parseV1(data) {
     const results = [];
-    const byPath  = new Map();
-    walkV1(data.dependencies || {}, results, byPath, '');
-    linkPackages(byPath);
+    const root    = newFolder();
+    walkV1(data.dependencies || {}, results, root);
+    linkPackages(root);
     return results;
 }
 
-function walkV1(deps, out, byPath, folder) {
+function walkV1(deps, out, folder) {
     for (const [name, pkg] of Object.entries(deps)) {
         const [real, other] = installed({ name, version: pkg.version, resolved: pkg.resolved });
-        const path = `${folder}node_modules/${name}`;
-        if (pkg.dependencies) walkV1(pkg.dependencies, out, byPath, `${path}/`);
+        const own = newFolder();
+        if (pkg.dependencies) walkV1(pkg.dependencies, out, own);
         const scope = pkg.dev ? 'dev' : (pkg.optional ? 'optional' : 'required');
         if (other) out.push(createComponent({ ...other, ecosystem: 'npm', scope }));
 
@@ -127,10 +141,8 @@ function walkV1(deps, out, byPath, folder) {
             integrity: pkg.integrity || '',
             licenses: normLicense(pkg.license),
         });
-        if (!byPath.has(path)) {
-            comp._requires = pkg.requires || {};
-            byPath.set(path, comp);
-        }
+        folder.packages.push([name, comp]);
+        folder.inside.push(Object.assign(own, { comp, requires: pkg.requires || {} }));
         out.push(comp);
     }
 }

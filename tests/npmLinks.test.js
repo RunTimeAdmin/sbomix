@@ -94,11 +94,16 @@ test('lock files of npm 6 and older are linked to installed versions, not ranges
     });
 });
 
-test('an endless path takes no time', () => {
+test('odd paths and deep folders are read, and take no time', () => {
     const deps = Array.from({ length: 2000 }, (_, i) => `d${i}`);
-    for (const part of ['x/', 'node_modules/x/']) {
-        const start = Date.now();
+    const requires = Object.fromEntries(deps.map((name) => [name, '*']));
+    const start = Date.now();
+    assert.deepEqual(v3({ '/x': pkg('1.0.0', 'd1'), 'node_modules/d1': pkg('1.0.0') })['/x@1.0.0'], ['d1@1.0.0']);
+    for (const part of ['x/', '/', 'node_modules/x/']) {
         v3({ [`${part.repeat(100_000)}node_modules/a`]: pkg('1.0.0', ...deps), 'node_modules/d1': pkg('1.0.0') });
-        assert.ok(Date.now() - start < 5000, part);
     }
+    let dependencies = Object.fromEntries(deps.slice(0, 200).map((name) => [name, { version: '1.0.0', requires }]));
+    for (let i = 0; i < 300; i++) dependencies = { [`p${i}`]: { version: '1.0.0', dependencies } };
+    links({ lockfileVersion: 1, dependencies });
+    assert.ok(Date.now() - start < 10_000);
 });
