@@ -49,6 +49,10 @@ test("the project's own packages are not looked up", async () => {
         comp('a', [{ name: 'cdx:npm:package:path', value: 'node_modules/a' }]), comp('b', 'sbomix:localPath'), comp('c', [null]), comp('d'),
     ], new Map(), 'sbom-1');
     assert.deepEqual(names.at(-1), ['a', 'b', 'c', 'd']);
+
+    // Joined from two projects, and one installs the public package of that name.
+    await osvEnrichAsync('org-1', [comp('own', [{ name: 'sbomix:localPath', value: 'own' }]), null, comp('own')], new Map(), 'sbom-1');
+    assert.deepEqual(names.at(-1), ['own']);
 });
 
 test('a huge result is stored in parts, critical ones first, up to a limit', async () => {

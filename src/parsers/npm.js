@@ -103,6 +103,7 @@ function parseV3(data) {
 // npm leaves the name out when the folder has the same.
 function ownName(path, name) {
     if (typeof name === 'string' && PACKAGE_NAME.test(name)) return name;
+    if (path.includes('//')) return UNKNOWN;   // a link, with a token perhaps
     const scope = posix.basename(posix.dirname(path));
     return (scope.startsWith('@') ? `${scope}/` : '') + posix.basename(path);
 }
