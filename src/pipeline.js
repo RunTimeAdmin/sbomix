@@ -21,6 +21,9 @@ const { assessLicenses } = require('./licensePolicy');
 const { detectAILocal, enrichAIComponents, finalizeAIResult } = require('./aibom');
 const { buildAIBomDocument, attachToCycloneDX } = require('./ai/document');
 
+// These files don't name the packages that the listed ones bring along.
+const DIRECT_ONLY = new Set(['requirements', 'maven-pom']);
+
 /**
  * Generate SBOMs from a local directory.
  *
@@ -34,7 +37,7 @@ const { buildAIBomDocument, attachToCycloneDX } = require('./ai/document');
  * @param {boolean} [opts.recursive] - walk subdirs for monorepos (default: true)
  * @param {string}  [opts.format]    - 'both' | 'cyclonedx' | 'spdx' (default: 'both')
  * @param {boolean} [opts.docker]    - audit Dockerfiles and include base images (default: true)
- * @param {boolean} [opts.resolveMaven] - run `mvn dependency:list` in Maven projects (default: false).
+ * @param {boolean} [opts.resolveMaven] - run `mvn dependency:tree` in Maven projects (default: false).
  *                                        Executes Maven inside the scanned project: trusted code only.
  * @param {boolean} [opts.aibom]     - detect AI/ML components and assess threats (default: true)
  * @param {boolean} [opts.aibomEnrich] - run HuggingFace Hub enrichment for AI components
@@ -157,7 +160,8 @@ async function generateFromDirectory(dir, opts = {}) {
     }
 
     // 4. Generate only requested formats
-    const meta = { name, version, author: opts.author };
+    const incomplete = skippedFiles > 0 || lockFiles.some((lf) => DIRECT_ONLY.has(lf.type));
+    const meta = { name, version, author: opts.author, incomplete };
     let cyclonedx, spdx;
 
     if (wantCDX) {
