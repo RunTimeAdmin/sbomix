@@ -79,20 +79,27 @@ function addProperties(props, part) {
     }
 }
 
+// No name or version is longer. In a crafted file, long ones could multiply without end.
+const MAX_LENGTH = 250;
+
 function resolveValue(val, props) {
     if (!val) return val;
-    return String(val).replace(/\$\{([^}]+)\}/g, (_, key) => props[key] ?? `\${${key}}`);
+    const text = String(val);
+    if (text.length > MAX_LENGTH) return text;
+    const value = text.replace(/\$\{([^}]+)\}/g, (ref, key) => (props[key]?.length <= MAX_LENGTH ? props[key] : ref));
+    return value.length > MAX_LENGTH ? text : value;
 }
 
 // ── Parse <dependencies> sections ────────────────────────────────────────
 
-const MAX_ENTRIES = 500_000;
+const MAX_TEXT = 10_000_000;   // characters, over all the times a part is read
 
 /**
  * The dependencies of the project and of its build profiles. Which profiles are on depends
  * on the build, and they can change the version of any dependency. So the file is read as
- * Maven would with the profiles that are on by default, then with each of the others. Maven
- * turns the default ones off when another is on. What only those builds have is "optional".
+ * Maven would with the profiles that are on by default, then without them, then with each one
+ * alone. Maven turns the default ones off when another is on. What only those later builds
+ * have is "optional".
  */
 function parseDeclaredDeps(proj) {
     const profiles  = (proj.profiles?.profile || []).filter((p) => p.dependencies || p.dependencyManagement || p.properties);
@@ -107,40 +114,34 @@ function parseDeclaredDeps(proj) {
         else if (scopes.indexOf(comp.scope) > scopes.indexOf(known.scope)) known.scope = comp.scope;
     };
 
-    const standard = readParts([proj, ...defaults]).flat();
-    standard.forEach(add);
-    const withVersion = new Set(standard.filter((c) => c.version !== UNKNOWN).map((c) => c.name));
+    readParts([proj, ...defaults]).forEach(add);
 
-    const others = profiles.filter((p) => !isDefault(p)).map((p) => [proj, p]);
+    const others = profiles.filter((p) => defaults.length > 1 || !isDefault(p)).map((p) => [proj, p]);
     if (defaults.length > 0) others.unshift([proj]);
-    const size  = countEntries(proj);
-    let entries = 0;
+    const size = textLength(proj);
+    let   text = 0;
     for (const parts of others) {
-        entries += size + parts.slice(1).reduce((sum, part) => sum + countEntries(part), 0);
-        if (entries > MAX_ENTRIES) {
+        text += size + (parts[1] ? textLength(parts[1]) : 0);
+        if (text > MAX_TEXT) {
             add(unreadPart('maven'));
             break;
         }
-        const [ofProject, ofProfile = []] = readParts(parts);
-        // A property that only the default profiles set has no value here.
-        const comps = ofProject.filter((c) => c.version !== UNKNOWN || !withVersion.has(c.name)).concat(ofProfile);
-        for (const comp of comps) add(comp.scope === 'required' ? { ...comp, scope: 'optional' } : comp);
+        for (const comp of readParts(parts)) add(comp.scope === 'required' ? { ...comp, scope: 'optional' } : comp);
     }
     return [...byPurl.values()];
 }
 
-function countEntries(part) {
-    return Object.keys(part.properties || {}).length + (part.dependencies?.dependency || []).length
-        + (part.dependencyManagement?.dependencies?.dependency || []).length;
+function textLength({ properties, dependencies, dependencyManagement }) {
+    return JSON.stringify([properties, dependencies, dependencyManagement]).length;
 }
 
-// The dependencies of each part, with the properties and versions of all. Later parts go first.
+// The dependencies of all parts, with the properties and versions of all. Later parts go first.
 function readParts(parts) {
     const props = buildProperties(parts[0]);
     for (const part of parts.slice(1)) addProperties(props, part);
     const mgmt = new Map();
     for (const part of parts) addDependencyMgmt(mgmt, part, props);
-    return parts.map((part) => parseDependencies(part, props, mgmt));
+    return parts.flatMap((part) => parseDependencies(part, props, mgmt));
 }
 
 function parseDependencies(part, props, mgmt) {
@@ -150,32 +151,31 @@ function parseDependencies(part, props, mgmt) {
     for (const dep of raw) {
         const groupId    = resolveValue(dep.groupId,    props);
         const artifactId = resolveValue(dep.artifactId, props);
-        let   version    = resolveValue(dep.version,    props);
+        const own        = resolveValue(dep.version,    props);
         const scope      = (dep.scope || 'compile').toLowerCase();
 
         // Skip import-scope BOMs (they're not real runtime deps)
         if (scope === 'import') continue;
 
-        // Fall back to dependencyManagement version
-        if (!version) version = mgmt.get(managementKey(dep, props));
-
         if (!groupId || !artifactId) {
             components.push(unreadPart('maven'));
             continue;
         }
-        // Set by a parent POM or an imported BOM, which aren't in this file.
-        if (!version || `${groupId}${artifactId}${version}`.includes('${')) version = UNKNOWN;
 
         const isDev = scope === 'test' || scope === 'provided';
 
-        components.push(createComponent({
-            name:      `${groupId}/${artifactId}`,
-            version,
-            ecosystem: 'maven',
-            hashes:    [],
-            license:   null,
-            scope:     isDev ? 'dev' : 'required',
-        }));
+        // Without a version of its own it has the one from dependencyManagement. If that isn't
+        // in this file, a parent POM or an imported BOM sets it.
+        for (const version of own ? [own] : mgmt.get(managementKey(dep, props)) || [UNKNOWN]) {
+            components.push(createComponent({
+                name:      `${groupId}/${artifactId}`,
+                version:   `${groupId}${artifactId}${version}`.includes('${') ? UNKNOWN : version,
+                ecosystem: 'maven',
+                hashes:    [],
+                license:   null,
+                scope:     isDev ? 'dev' : 'required',
+            }));
+        }
     }
 
     return components;
@@ -186,10 +186,11 @@ function addDependencyMgmt(mgmt, part, props) {
     for (const dep of part.dependencyManagement?.dependencies?.dependency || []) {
         const key     = managementKey(dep, props);
         const version = resolveValue(dep.version, props);
-        // Which of two entries counts depends on the parent POM.
-        if (version) own.set(key, own.has(key) && own.get(key) !== version ? UNKNOWN : version);
+        // Of several entries Maven uses the first, or the last if a parent POM or a profile
+        // has managed versions too.
+        if (version) own.set(key, own.has(key) ? [own.get(key)[0], version] : [version]);
     }
-    for (const [key, version] of own) mgmt.set(key, version);
+    for (const [key, versions] of own) mgmt.set(key, versions);
 }
 
 // Maven keeps a version for each type and classifier: a test-jar can have another than the jar.

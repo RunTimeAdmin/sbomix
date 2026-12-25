@@ -12,7 +12,7 @@ Changes to the sbomix CLI, the GitHub Action and the self-hosted API.
 - pnpm 7 and older: `pnpm-lock.yaml` files with lockfileVersion 5 are read. Most of their packages were left out.
 - `requirements.txt`: only `==` gives a package its version. `pyyaml<5.4` was checked as 5.4, and `>=` as the lowest version it allows. Those now have version `unknown`. Names with several extras (`celery[redis,sqs]`) are read too.
 - Maven: dependencies declared in a build profile are listed. They were left out, so a critical Log4j there went unreported. A profile can also change the version of another dependency, and then both versions are listed. What a build without `-P` and with no profile switched on by the JDK or the system wouldn't have gets scope `optional`.
-- Maven: a version set in `dependencyManagement` goes only to the dependency with the same type and classifier. A test-jar's version could replace the one of the jar itself, and hide its vulnerabilities.
+- Maven: a version set in `dependencyManagement` goes only to the dependency with the same type and classifier. A test-jar's version could replace the one of the jar itself, and hide its vulnerabilities. If a file sets two versions for the same package, both are listed.
 - SPDX: packages with scope `optional` are described by the document, like the others.
 - The CycloneDX file no longer calls its package list `complete` (in `compositions`) when a package has version `unknown`, when a lock file was skipped, or for `requirements.txt` and `pom.xml`, which name only direct dependencies.
 - Maven: version 2.10 is no longer read as 2.1. `${project.version}` and `${project.groupId}` can come from the parent.
