@@ -191,6 +191,77 @@ packages:
     assert.deepEqual(await scopes(), { 'both@1.0.0': 'required', 'tool@1.0.0': 'excluded' });
 });
 
+test('pnpm: what a package from git or another registry needs ships too', async () => {
+    const sri = 'resolution: {integrity: sha512-AA==}';
+    const v6 = (key) => `lockfileVersion: '6.0'
+dependencies:
+  gitlib: {specifier: x, version: ${key}}
+devDependencies:
+  debug: {specifier: 4, version: 4.3.4(react@18.0.0)}
+packages:
+  ${key}:
+    ${sri}
+    name: gitlib
+    version: 1.0.0
+    dependencies: {debug: 4.3.4(react@18.0.0)}
+    dev: false
+  /debug@4.3.4(react@18.0.0):
+    ${sri}
+`;
+    const files = {
+        'v9, git': `lockfileVersion: '9.0'
+importers:
+  .:
+    dependencies:
+      gitlib: {specifier: x, version: https://codeload.github.com/o/gitlib/tar.gz/abc}
+    devDependencies:
+      debug: {specifier: 4, version: 4.3.4(react@18.0.0)}
+packages:
+  gitlib@https://codeload.github.com/o/gitlib/tar.gz/abc: {resolution: {tarball: https://codeload.github.com/o/gitlib/tar.gz/abc}, version: 1.0.0}
+  debug@4.3.4: {${sri}}
+snapshots:
+  gitlib@https://codeload.github.com/o/gitlib/tar.gz/abc:
+    dependencies: {debug: 4.3.4(react@18.0.0)}
+  debug@4.3.4(react@18.0.0): {}
+`,
+        'v6, git': v6('github.com/o/gitlib/abc'),
+        'v6, registry': v6('npm.example.com/gitlib@1.0.0'),
+        'v5, registry': `lockfileVersion: 5.4
+dependencies:
+  gitlib: npm.example.com/gitlib/1.0.0
+devDependencies:
+  debug: 4.3.4_react@18.0.0
+packages:
+  npm.example.com/gitlib/1.0.0:
+    ${sri}
+    name: gitlib
+    version: 1.0.0
+    dependencies: {debug: 4.3.4_react@18.0.0}
+    dev: false
+  /debug/4.3.4_react@18.0.0:
+    ${sri}
+`,
+    };
+    for (const [name, text] of Object.entries(files)) {
+        write('pnpm-lock.yaml', text);
+        const { cyclonedx } = await scan();
+        const debug = cyclonedx.components.find((c) => c.name === 'debug');
+        assert.equal(debug.scope, undefined, name);
+        assert.ok(cyclonedx.dependencies.some((d) => d.ref.includes('gitlib') && d.dependsOn.includes(debug['bom-ref'])), `${name}: link`);
+    }
+});
+
+test('pnpm: an odd entry does not cost the whole lock file', async () => {
+    for (const odd of ['{specifier: 1, toString: 1}', '{version: {toString: 1}}', '[1]', 'null']) {
+        for (const type of ['dependencies', 'devDependencies', 'optionalDependencies']) {
+            write('pnpm-lock.yaml', `lockfileVersion: '9.0'\nimporters:\n  a: null\n  b:\n    ${type}:\n      x: ${odd}\npackages:\n  lodash@4.17.20: {resolution: {integrity: sha512-AA==}}\nsnapshots:\n  lodash@4.17.20:\n    optionalDependencies: {x: ${odd}}\n`);
+            assert.deepEqual(await scopes(), { 'lodash@4.17.20': 'required' }, `v9 ${type} ${odd}`);
+            write('pnpm-lock.yaml', `lockfileVersion: '6.0'\n${type}:\n  x: ${odd}\npackages:\n  /lodash@4.17.20:\n    resolution: {integrity: sha512-AA==}\n    optionalDependencies: {x: ${odd}}\n`);
+            assert.deepEqual(await scopes(), { 'lodash@4.17.20': 'required' }, `v6 ${type} ${odd}`);
+        }
+    }
+});
+
 test('the total is the number of entries in the SBOM, prompt files included', async () => {
     write('requirements.txt', 'flask==3.0.0\n');
     for (const name of ['a', 'b']) write(`${name}/prompts/system.md`, `You are assistant ${name}. Answer the question.`);
