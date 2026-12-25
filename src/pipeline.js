@@ -375,7 +375,7 @@ function computeQualityScore(components, lockFiles) {
         if (hasLicense(c)) withLicense++;
     }
 
-    const weakCount = lockFiles.filter((lf) => lf.type === 'requirements-txt').length;
+    const weakCount = lockFiles.filter((lf) => lf.type === 'requirements').length;
     const strongFraction = lockFiles.length > 0
         ? (lockFiles.length - weakCount) / lockFiles.length
         : 1;
