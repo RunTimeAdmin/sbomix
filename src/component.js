@@ -7,7 +7,8 @@
 
 // A git or tarball link in place of a name or version can hold an access token, so no
 // link goes into the SBOM. A package without a version counts as not checked.
-const isLink = (text) => /[/@]/.test(String(text));
+// Composer's "dev-feature/login" is a branch.
+const isLink = (text) => /[/@]/.test(String(text)) && !/^dev-[^@:?]*$/.test(String(text));
 const safeVersion = (version) => (isLink(version) ? 'unknown' : version);
 function safeName(name) {
     if (!String(name).includes('//')) return name;
