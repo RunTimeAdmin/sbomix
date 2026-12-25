@@ -27,6 +27,10 @@ inputs:
     description: 'Exit with code 1 if critical vulnerabilities are found'
     required: false
     default: 'true'
+  fail-on-incomplete:
+    description: 'Exit with code 1 if some packages could not be checked for vulnerabilities, for example because the OSV service was down. By default this is only a warning'
+    required: false
+    default: 'false'
   upload-artifact:
     description: 'Upload SBOMs as GitHub Actions artifacts (90-day retention)'
     required: false
@@ -229,7 +233,7 @@ runs:
         script: |
           const fs = require('fs');
           const s = JSON.parse(fs.readFileSync('/tmp/sbomix-summary.json'));
-          const badge = s.critical > 0 ? '🔴' : s.vulnerabilities > 0 ? '🟡' : '🟢';
+          const badge = s.critical > 0 ? '🔴' : s.vulnerabilities > 0 || s.vulnDataIncomplete ? '🟡' : '🟢';
           const sha7  = process.env.GITHUB_SHA.slice(0, 7);
           const rows = [
             `| Components | **${s.totalComponents}** |`,
@@ -271,7 +275,12 @@ runs:
               ? `> ⚠️ **${s.critical} critical vulnerabilities found.** Review the SBOM artifact before merging.`
               : s.vulnerabilities > 0
               ? `> ${s.vulnerabilities} vulnerabilities found — none critical. Check the SBOM artifact for details.`
+              : s.vulnDataIncomplete
+              ? '> No known vulnerabilities found in the packages that were checked.'
               : '> ✅ No known vulnerabilities found.',
+            ...(s.vulnDataIncomplete
+              ? ['', '> ⚠️ **Some packages could not be checked for vulnerabilities.** The scan step\'s log says why.']
+              : []),
             atrSection,
           ].join('\n');
           await github.rest.issues.createComment({
@@ -280,14 +289,21 @@ runs:
           });
 
     - name: Fail on critical
-      if: inputs.fail-on-critical == 'true'
+      if: inputs.fail-on-critical == 'true' || inputs.fail-on-incomplete == 'true'
       shell: bash
+      env:
+        FAIL_ON_CRITICAL: ${{ inputs.fail-on-critical }}
+        FAIL_ON_INCOMPLETE: ${{ inputs.fail-on-incomplete }}
       run: |
+        STATUS=0
         if [ "$(jq -r '.vulnDataIncomplete' /tmp/sbomix-summary.json)" = "true" ]; then
-          echo "::warning title=SBOMix::Some vulnerability lookups failed, so a critical vulnerability may be missing from this result. See the scan step's log."
+          LEVEL=warning
+          if [ "$FAIL_ON_INCOMPLETE" = "true" ]; then LEVEL=error; STATUS=1; fi
+          echo "::$LEVEL title=SBOMix::Some packages could not be checked, so a critical vulnerability may be missing from this result. See the scan step's log."
         fi
         CRITICAL=$(jq -r '.critical' /tmp/sbomix-summary.json)
-        if [ "$CRITICAL" -gt "0" ]; then
+        if [ "$FAIL_ON_CRITICAL" = "true" ] && [ "$CRITICAL" -gt "0" ]; then
           echo "::error title=SBOMix::$CRITICAL critical vulnerabilities block this merge. Review the SBOM artifact."
-          exit 1
+          STATUS=1
         fi
+        exit $STATUS

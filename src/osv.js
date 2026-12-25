@@ -11,13 +11,21 @@
  * Ecosystem mapping: our internal names -> OSV ecosystem names.
  */
 
+const { cvss4Score } = require('./cvss4');
+
 const OSV_BATCH_URL = 'https://api.osv.dev/v1/querybatch';
 const OSV_VULN_URL  = 'https://api.osv.dev/v1/vulns/';
 const OSV_ECOSYSTEM = {
-    npm:    'npm',
-    pypi:   'PyPI',
-    cargo:  'crates.io',
-    golang: 'Go',
+    npm:      'npm',
+    pypi:     'PyPI',
+    cargo:    'crates.io',
+    golang:   'Go',
+    maven:    'Maven',
+    nuget:    'NuGet',
+    gem:      'RubyGems',
+    composer: 'Packagist',
+    pub:      'Pub',
+    swift:    'SwiftURL',
 };
 
 /**
@@ -26,8 +34,8 @@ const OSV_ECOSYSTEM = {
  *
  * @param {object[]} components
  * @param {{ timeout?: number }} [opts]
- * @returns {Promise<{ incomplete: boolean }>}  incomplete: some lookups failed, so
- *          findings or their severities may be missing
+ * @returns {Promise<{ incomplete: boolean }>}  incomplete: some packages could not be
+ *          looked up, so findings or their severities may be missing
  */
 async function enrichWithOSV(components, opts = {}) {
     const timeout = opts.timeout || 10_000;
@@ -49,10 +57,11 @@ async function enrichWithOSV(components, opts = {}) {
 
     const unique = [...groups.values()].map((g) => g.representative);
 
-    const { ids, incomplete } = await queryIds(unique.map((comp) => ({
-        version: comp.version,
+    const queries = unique.map((comp) => ({
+        version: osvVersion(comp),
         package: { name: osvName(comp), ecosystem: OSV_ECOSYSTEM[comp.ecosystem] },
-    })), timeout);
+    }));
+    const { ids, incomplete } = await queryIds(queries, timeout);
     const details    = await fetchDetails(ids.flat(), timeout);
     const advisories = new Map();
     for (const id of new Set(ids.flat())) advisories.set(id, toVuln(id, details.get(id)));
@@ -66,7 +75,7 @@ async function enrichWithOSV(components, opts = {}) {
         const name = `${comp.ecosystem}:${comp.name}`;
         if (!fixesByName.has(name)) fixesByName.set(name, new Map());
         const fixes     = fixesByName.get(name);
-        const installed = parseVersion(comp.version);
+        const installed = parseVersion(queries[i].version);
         comp.vulnerabilities = ids[i].map((id) => {
             if (!fixes.has(id)) fixes.set(id, fixesFor(details.get(id), comp));
             return {
@@ -103,8 +112,10 @@ const MAX_FAILURES     = 50;
 async function queryIds(queries, timeout) {
     const ids = queries.map(() => []);
     const run = { failures: 0, firstFailure: 0, lost: 0, reason: '' };
-    for (let i = 0; i < queries.length; i += 1000) {
-        let open = queries.slice(i, i + 1000).map((query, n) => ({ query, found: ids[i + n] }));
+    const valid   = queries.map((query, i) => ({ query, found: ids[i] })).filter((o) => isValidQuery(o.query));
+    const skipped = queries.length - valid.length;
+    for (let i = 0; i < valid.length; i += 1000) {
+        let open = valid.slice(i, i + 1000);
         while (open.length > 0) {
             const results = await postBatch(open.map((o) => o.query), timeout, run);
             open = open.filter((o, n) => {
@@ -117,11 +128,20 @@ async function queryIds(queries, timeout) {
     if (run.lost > 0) {
         console.warn(`[sbomix] OSV could not look up ${run.lost} package${run.lost === 1 ? '' : 's'} (${run.reason}) — their vulnerabilities are missing`);
     }
-    return { ids, incomplete: run.lost > 0 };
+    if (skipped > 0) {
+        console.warn(`[sbomix] ${skipped} package${skipped === 1 ? ' was' : 's were'} not checked for vulnerabilities (no exact version, or not a valid name)`);
+    }
+    return { ids, incomplete: run.lost > 0 || skipped > 0 };
 }
 
-// One query OSV can't take (a name that is empty or too long) fails its whole batch,
-// so a failed batch is split to lose only that one. When everything fails, OSV is
+// OSV refuses these, and the whole batch with them. Without a version it answers with
+// every advisory the package ever had.
+function isValidQuery({ version, package: { name } }) {
+    return version !== '' && name !== '' && Buffer.byteLength(name) <= 1500 && name.isWellFormed() && version.isWellFormed();
+}
+
+// One query OSV can't take fails its whole batch, so a failed batch is split to lose
+// only that one. When everything fails, OSV is
 // down: stop after MAX_FAILURES, or LOOKUP_BUDGET_MS after the first failure.
 async function postBatch(queries, timeout, run) {
     const giveUp = run.failures >= MAX_FAILURES || (run.failures > 0 && Date.now() - run.firstFailure > LOOKUP_BUDGET_MS);
@@ -157,7 +177,16 @@ async function postBatch(queries, timeout, run) {
 function osvName(comp) {
     // PyPI names are case-insensitive and normalised to lowercase with hyphens
     if (comp.ecosystem === 'pypi') return comp.name.replace(/_/g, '-').toLowerCase();
+    if (comp.ecosystem === 'maven') return comp.name.replace('/', ':');
     return comp.name;
+}
+
+// The installed release, or '' for a range, a branch or a git URL. OSV answers those
+// too, with advisories that may not apply.
+function osvVersion(comp) {
+    let version = String(comp.version ?? '');
+    if (comp.ecosystem === 'gem') version = version.replace(/-.*/, '');   // 1.16.5-x86_64-linux
+    return /\d/.test(version) && !/^dev-|[\s,*<>=~^|$:/()[\]{}]/i.test(version) ? version : '';
 }
 
 const DETAIL_CONCURRENCY = 20;
@@ -208,14 +237,15 @@ function toVuln(id, record) {
     try {
         vuln.aliases  = record.aliases || [];
         vuln.summary  = record.summary || '';
-        vuln.cvss     = cvss3Score(record.severity?.find((s) => s.type === 'CVSS_V3')?.score);
-        vuln.severity = severityOf(id, vuln.cvss, record.database_specific?.severity);
+        const vector  = (type) => record.severity?.find((s) => s.type === type)?.score;
+        vuln.cvss     = cvss3Score(vector('CVSS_V3'));
+        vuln.severity = severityOf(id, vuln.cvss ?? cvss4Score(vector('CVSS_V4')), record.database_specific?.severity);
     } catch { /* keep what was read */ }
     return vuln;
 }
 
-// The higher of the CVSS v3 score and the rating the advisory gives itself (GitHub's
-// do, and it can rest on a v4 score). Malware reports have neither.
+// The higher of the CVSS score (v3, or v4 without one) and the rating the advisory gives
+// itself (GitHub's do). Malware reports have neither.
 const LEVELS = ['UNKNOWN', 'LOW', 'MEDIUM', 'HIGH', 'CRITICAL'];
 function severityOf(id, score = null, ownRating = '') {
     if (id.startsWith('MAL-')) return 'CRITICAL';
@@ -250,11 +280,12 @@ function cvss3Score(vector) {
 // Versions of this package that fix the advisory, lowest first. A record can also
 // cover other packages and git commits.
 function fixesFor(record, comp) {
-    const plain = (name) => (comp.ecosystem === 'pypi' ? name.toLowerCase().replace(/[-_.]+/g, '-') : name);
+    const plain = (name) => (comp.ecosystem === 'pypi' ? name.replace(/[-_.]+/g, '-') : name).toLowerCase();
+    const name  = plain(osvName(comp));
     const fixes = new Set();
     try {
         for (const { package: p, ranges } of record.affected || []) {
-            if (p.ecosystem !== OSV_ECOSYSTEM[comp.ecosystem] || plain(p.name) !== plain(comp.name)) continue;
+            if (p.ecosystem !== OSV_ECOSYSTEM[comp.ecosystem] || plain(p.name) !== name) continue;
             for (const range of ranges || []) {
                 if (range.type === 'GIT') continue;
                 for (const { fixed } of range.events || []) if (fixed) fixes.add(fixed);

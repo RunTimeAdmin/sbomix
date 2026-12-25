@@ -199,7 +199,7 @@ Syft and Trivy run via Docker in this benchmark, adding ~3–5s of startup overh
 Produces fully-spec-compliant CycloneDX 1.6 and SPDX 2.3 with all CISA 2025 minimum elements: component name, version, supplier, purl, cryptographic hashes, license identifiers, dependency relationships, author, timestamp, and tool metadata.
 
 ### Vulnerability Enrichment
-Every component is checked against the [OSV database](https://osv.dev) in a single batch call. Severity, CVSS score, and fix version are included in the SBOM output.
+npm, PyPI, crates.io, Go, Maven, NuGet, RubyGems, Packagist, pub.dev and Swift packages are checked against the [OSV database](https://osv.dev). Severity, CVSS score, and fix version are included in the SBOM output. A package without an exact version (a range, a branch, a git URL) can't be checked; the scan prints how many there were and sets `vulnDataIncomplete` in the `--json` summary.
 
 ### License Compliance
 ```bash
@@ -485,6 +485,7 @@ On every pull request, SBOMix will:
 | `format` | `both` | `both` · `cyclonedx` · `spdx` |
 | `output-dir` | `sbom` | Directory to write SBOM files |
 | `fail-on-critical` | `true` | Exit 1 if critical vulnerabilities found |
+| `fail-on-incomplete` | `false` | Exit 1 if some packages could not be checked for vulnerabilities. By default the Action only warns, so an OSV outage doesn't block your builds |
 | `upload-artifact` | `true` | Upload SBOMs as GitHub Actions artifacts |
 | `skip-vulns` | `false` | Skip OSV enrichment (faster, offline-safe) |
 | `api-url` | `""` | SBOMix central API endpoint |
@@ -502,7 +503,7 @@ On every pull request, SBOMix will:
 | `spdx-path` | Path to generated SPDX 2.3 BOM |
 | `component-count` | Total components enumerated |
 | `vulnerability-count` | Total known vulnerabilities |
-| `critical-count` | Critical severity vulnerabilities (CVSS v3 ≥ 9.0, rated critical by the advisory, or known malware) |
+| `critical-count` | Critical severity vulnerabilities (CVSS ≥ 9.0, rated critical by the advisory, or known malware) |
 | `quality-score` | SBOM completeness score 0–100 |
 | `agent-trust-report-json-path` | Path to the Agent Trust Report JSON manifest (only with `profile: crypto-agent`) |
 | `agent-trust-report-html-path` | Path to the Agent Trust Report HTML (only with `profile: crypto-agent`) |

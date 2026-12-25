@@ -208,7 +208,7 @@ async function generateFromDirectory(dir, opts = {}) {
             dockerfilesScanned: dockerfileAudit.map((a) => a.path),
             vulnerabilities: vulnCount,
             critical: criticalCount,
-            vulnDataIncomplete: osv?.incomplete === true,   // some OSV lookups failed
+            vulnDataIncomplete: osv?.incomplete === true,   // some packages could not be looked up
             baseImageVulns: baseVulnCount,
             baseImageCritical: baseCriticalCount,
             qualityScore: computeQualityScore(allComponents, lockFiles),
