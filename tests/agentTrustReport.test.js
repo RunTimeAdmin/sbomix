@@ -156,6 +156,16 @@ describe('agentTrustReport', () => {
         assert.match(report.signingSurface.statement, /signing transactions/);
     });
 
+    test("the project's own packages are not taken for public ones", () => {
+        const result = fakePipelineResult('66666666-6666-6666-6666-666666666666');
+        const own = ['ethers', 'ethars'].map((name) => createComponent({ name, version: '1.0.0', ecosystem: 'npm', localPath: `packages/${name}` }));
+        result.cyclonedx.components = own;
+        for (const components of [own, own.map(({ properties, ...stored }) => stored)]) {
+            const report = buildAgentTrustReport({ ...result, components }, { name: 'x' });
+            assert.deepEqual([report.signingSurface.detected, report.execSummary.flags.filter((f) => f.category === 'typosquat')], [false, []]);
+        }
+    });
+
     test('compliance section carries the non-certification disclaimer', () => {
         const report = buildAgentTrustReport(fakePipelineResult('44444444-4444-4444-4444-444444444444'), { name: 'x' });
         assert.match(report.complianceMapping.disclaimer, /not a certification/i);

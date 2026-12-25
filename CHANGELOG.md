@@ -6,6 +6,8 @@ Changes to the sbomix CLI, the GitHub Action and the self-hosted API.
 
 ### Fixed
 
+- An npm project's own packages (workspaces and linked folders) are listed with their real names instead of their folders, and linked to each other. In the CycloneDX file, the property `sbomix:localPath` gives the folder. Compared with an older SBOM, each one shows up once as removed and once as added. Own packages without a version are still left out.
+- A package that `package-lock.json` lists with a backslash in its folder counts as not checked. npm on Windows installs it, but it was looked up under a wrong name.
 - The quality score is lower for projects with a `requirements.txt` or a `pom.xml`. They aren't lock files and name only direct dependencies, but got the 25 points for lock files. In a project with several files, each one costs its share of the 25. A `pom.xml` keeps its points when `--resolve-maven` gets the whole dependency tree.
 
 ## 2.3.1 (2026-12-25)

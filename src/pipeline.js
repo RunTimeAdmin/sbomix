@@ -9,7 +9,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { UNKNOWN } = require('./component');
+const { UNKNOWN, isLocal } = require('./component');
 const { detect, detectDockerfiles } = require('./parsers/detect');
 const { parseLockFile } = require('./parsers/index');
 const { parseDockerfile } = require('./parsers/dockerfile');
@@ -129,8 +129,9 @@ async function generateFromDirectory(dir, opts = {}) {
 
     // 3. Parallel enrichment — all network lookups fire concurrently:
     //    library OSV + licenses, container base-image CVEs, and AI Hub metadata.
-    //    AI library components skip OSV/license (they're models, not packages).
-    const libCompsForEnrich = allComponents.filter((c) => c.ecosystem !== 'ai' && c.ecosystem !== 'container');
+    //    AI library components skip OSV/license (they're models, not packages), and so do
+    //    the project's own packages.
+    const libCompsForEnrich = allComponents.filter((c) => c.ecosystem !== 'ai' && c.ecosystem !== 'container' && !isLocal(c));
     const baseVulnMap = new Map();
     const [, osv, , aiEnrich] = await Promise.all([
         runLicenses && libCompsForEnrich.length > 0 ? enrichWithLicenses(libCompsForEnrich) : null,
@@ -289,6 +290,7 @@ function mergeComponents(components) {
         if (SCOPES.indexOf(comp.scope) < SCOPES.indexOf(first.scope)) first.scope = comp.scope;
         if (!first.hashes.length) first.hashes = comp.hashes;
         if (!hasLicense(first) && hasLicense(comp)) first.licenses = comp.licenses;
+        if (!isLocal(comp)) delete first.properties;   // one is installed from the registry
         for (const purl of comp.dependsOn) dependsOn.add(purl);
     }
     return [...merged.values()].map(({ first, dependsOn }) => Object.assign(first, { dependsOn: [...dependsOn] }));

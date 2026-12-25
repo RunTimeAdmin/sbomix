@@ -42,6 +42,15 @@ test('a repeated purl is enriched once and each (component, advisory) is upserte
     assert.deepEqual(pairs, ['comp-1:GHSA-aaaa']);
 });
 
+test("the project's own packages are not looked up", async () => {
+    const comp = (name, properties) => ({ name, version: '1.0.0', purl: `pkg:npm/${name}@1.0.0`, properties });
+    await osvEnrichAsync('org-1', [
+        comp('own', [{ name: 'sbomix:localPath', value: 'packages/own' }]),
+        comp('a', [{ name: 'cdx:npm:package:path', value: 'node_modules/a' }]), comp('b', 'sbomix:localPath'), comp('c', [null]), comp('d'),
+    ], new Map(), 'sbom-1');
+    assert.deepEqual(names.at(-1), ['a', 'b', 'c', 'd']);
+});
+
 test('a huge result is stored in parts, critical ones first, up to a limit', async () => {
     answer = [...Array(1000).keys()].map((i) => ({ id: `GHSA-${i}`, severity: i === 999 ? 'CRITICAL' : 'LOW', cvss: null, aliases: [] }));
     const comps = [...Array(100).keys()].map((i) => ({ name: `p${i}`, version: '1.0.0', purl: `pkg:npm/p${i}@1.0.0` }));

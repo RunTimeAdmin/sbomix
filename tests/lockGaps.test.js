@@ -319,7 +319,7 @@ describe('package-lock.json and yarn.lock', () => {
         assert.deepEqual(v3('node_modules/lib', {}), ['lib@unknown']);
         assert.deepEqual(v3('node_modules/lib', { link: true, resolved: 'packages/lib' }), []);
         assert.deepEqual(v3('packages/lib', {}), []);
-        for (const key of ['node_modules/./minimist', 'node_modules/x/../minimist', 'node_modules/minimist/.']) {
+        for (const key of ['node_modules/./minimist', 'node_modules/x/../minimist', 'node_modules/minimist/.', 'node_modules\\minimist', 'x\\..\\node_modules\\minimist']) {
             assert.deepEqual(v3(key, { version: '1.2.5' }).map((p) => p.endsWith('@unknown')), [true], key);
         }
         assert.deepEqual(npm({ lockfileVersion: 1, dependencies: { lib: {} } }), ['lib@unknown']);

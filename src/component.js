@@ -84,6 +84,7 @@ function parseIntegritySRI(integrity) {
  * @param {string} [opts.description]
  * @param {string} [opts.homepage]
  * @param {string} [opts.integrity]        SRI string (npm lockfiles) — parsed automatically
+ * @param {string} [opts.localPath]        its folder, for a package of the project itself
  * @returns {object}
  */
 function createComponent(opts) {
@@ -107,11 +108,17 @@ function createComponent(opts) {
         dependsOn: opts.dependsOn || [],
         description: opts.description || '',
         homepage: opts.homepage || '',
+        ...(opts.localPath && { properties: [{ name: LOCAL_PATH, value: safeName(opts.localPath) }] }),
     };
 }
+
+// A package of the project itself can have the name of a public one that is something else,
+// so it isn't looked up. In the SBOM, this property marks it.
+const LOCAL_PATH = 'sbomix:localPath';
+const isLocal = (comp) => Array.isArray(comp?.properties) && comp.properties.some((p) => p?.name === LOCAL_PATH);
 
 // Stands for whatever is in the part of a lock file that can't be read. Without a version
 // it counts as not checked, so the scan doesn't look complete.
 const unreadPart = (ecosystem) => createComponent({ name: UNKNOWN, version: UNKNOWN, ecosystem });
 
-module.exports = { createComponent, unreadPart, makePurl, parseIntegritySRI, UNKNOWN, EXACT };
+module.exports = { createComponent, unreadPart, isLocal, makePurl, parseIntegritySRI, UNKNOWN, EXACT };

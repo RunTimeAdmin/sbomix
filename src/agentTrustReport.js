@@ -20,6 +20,7 @@ const crypto = require('crypto');
 const pkg = require('../package.json');
 const { scanSigningSurface, scanEnvForSigningKeyNames } = require('./signingSurface');
 const { checkKnownBad } = require('./knownBad');
+const { isLocal } = require('./component');
 
 // ── Determinism ──────────────────────────────────────────────────────────────
 // CycloneDX embeds a random serialNumber and a generation timestamp by design
@@ -71,9 +72,12 @@ function buildAgentTrustReport(pipelineResult, meta = {}) {
     const { cyclonedx, aiBom, components, stats } = pipelineResult;
     const agentic = aiBom?.agentic || { mcpServers: [], prompts: [], boundaries: {} };
 
-    const signing = scanSigningSurface(components, cyclonedx);
+    // Stored components have no properties, the SBOM does.
+    const own = new Set([...components, ...(cyclonedx?.components || [])].filter(isLocal).map((c) => c.purl));
+    const installed = components.filter((c) => !own.has(c.purl));
+    const signing = scanSigningSurface(installed, cyclonedx);
     const envKeys = meta.scanDir ? scanEnvForSigningKeyNames(meta.scanDir) : [];
-    const knownBad = checkKnownBad(components);
+    const knownBad = checkKnownBad(installed);
 
     const directCount = cyclonedx?.dependencies
         ?.find((d) => d.ref === cyclonedx.metadata?.component?.purl)?.dependsOn?.length ?? null;

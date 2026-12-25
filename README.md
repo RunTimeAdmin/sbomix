@@ -200,6 +200,8 @@ Produces fully-spec-compliant CycloneDX 1.6 and SPDX 2.3 with all CISA 2025 mini
 
 The CycloneDX file also says whether its package list is complete (`compositions`). It is `incomplete` when a package has version `unknown`, when a lock file was skipped, and for `requirements.txt` and `pom.xml`, which name only direct dependencies.
 
+From a `package-lock.json`, the project's own packages (npm workspaces and linked folders) are listed too, with their links to each other. They have the property `sbomix:localPath`, which gives their folder. They aren't checked for vulnerabilities, because a public package with the same name can be something else.
+
 ### Vulnerability Enrichment
 npm, PyPI, crates.io, Go, Maven, NuGet, RubyGems, Packagist, pub.dev and Swift packages are checked against the [OSV database](https://osv.dev). Severity, CVSS score, and fix version are included in the SBOM output. A package without an exact version (a range, a branch, a git URL) can't be checked; the scan prints how many it listed and sets `vulnDataIncomplete` in the `--json` summary. A lock file the scan skips sets it too. Unpinned lines in `requirements.txt`, Maven versions set by a parent POM and Swift packages pinned to a branch are listed with version `unknown`. If part of a `go.mod`, `requirements.txt`, `pom.xml`, `gradle.lockfile` or `Gemfile.lock` can't be read (a merge conflict, or a `-r other.txt` line), the SBOM has one package named `unknown` for it. JSON, TOML and pub lock files with a merge conflict in them are skipped whole.
 

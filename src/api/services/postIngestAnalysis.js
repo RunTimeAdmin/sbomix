@@ -2,6 +2,7 @@
 
 const db              = require('../db');
 const { enrichWithOSV } = require('../../osv');
+const { isLocal }       = require('../../component');
 const { dedupeComponents } = require('./ingestService');
 
 // A pushed SBOM can match a million (component, advisory) pairs. They are stored in
@@ -13,7 +14,7 @@ async function osvEnrichAsync(orgId, cdxComponents, purlToCompId, sbomId) {
     // One entry per purl, and one row per (component, advisory) below: OSV results
     // are copied to every duplicate, and an upsert that touches the same row twice
     // fails as a whole (SQLSTATE 21000), which would drop this enrichment silently.
-    const components = dedupeComponents(cdxComponents).map(c => ({
+    const components = dedupeComponents(cdxComponents).filter(c => !isLocal(c)).map(c => ({
         name:      c.group ? `${c.group}/${c.name}` : c.name,
         version:   c.version || 'unknown',
         purl:      c.purl,
