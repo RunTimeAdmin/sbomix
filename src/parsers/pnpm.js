@@ -10,12 +10,29 @@ const { installed, PACKAGE_NAME } = require('./npm');
  * Supports lockfileVersion 5.x (pnpm 3-7), 6.x (pnpm 8), and 9.x (pnpm 9+)
  */
 function parsePnpmLock(filePath) {
-    // pnpm follows YAML merge keys ("<<"). Some locks (pnpm's own repo) have several documents.
-    const docs = yaml.parseAllDocuments(fs.readFileSync(filePath, 'utf8'), { logLevel: 'error', merge: true });
+    const text = fs.readFileSync(filePath, 'utf8');
+    // Some locks (pnpm's own repo) have several documents.
+    const docs = yaml.parseAllDocuments(text, { logLevel: 'error' });
     const components = docs.map((d) => d.toJS()).filter((d) => d && typeof d === 'object').flatMap(parseDocument);
-    // With an error in the YAML (merge conflict markers, say) packages can be missing.
-    if (docs.some((d) => d.errors.length)) components.push(unreadPart('npm'));
+    // With an error in the YAML (merge conflict markers, say) packages can be missing. pnpm's
+    // own YAML reader can also take a file it didn't write for something else than ours does.
+    if (docs.some((d) => d.errors.length || !isPlain(d)) || /\r(?!\n)/.test(text)) components.push(unreadPart('npm'));
     return components;
+}
+
+// Without anchors, aliases, tags, merge keys, or keys that aren't text
+function isPlain(doc) {
+    let plain = true;
+    const stop = () => {
+        plain = false;
+        return yaml.visit.BREAK;
+    };
+    yaml.visit(doc, {
+        Alias: stop,
+        Value: (_, node) => (node.anchor || node.tag ? stop() : undefined),
+        Pair: (_, { key }) => (yaml.isScalar(key) && !['', '<<', '__proto__'].includes(asText(key.value)) ? undefined : stop()),
+    });
+    return plain;
 }
 
 function parseDocument(data) {
@@ -198,7 +215,7 @@ function fromEntry(key, id, pkg) {
 
     const inKey = splitKey(key).version;
     if (inKey && !isLink(inKey) && entry.version !== UNKNOWN) {
-        const own = asText(pkg.version).trim();
+        const own = asText(pkg.version).trim() || (pkg.version ? UNKNOWN : '');
         if (own && own !== entry.version) found.splice(tarball ? 1 : 0, 0, { name: entry.name, version: EXACT.test(own) ? own : UNKNOWN });
         if (pkg.resolution?.type) found.unshift({ name: entry.name, version: UNKNOWN });   // git or a folder
     }
