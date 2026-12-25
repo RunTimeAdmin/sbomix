@@ -77,6 +77,7 @@ describe('npm aliases', () => {
         assert.deepEqual(parse('package-lock.json', JSON.stringify({ lockfileVersion: 3, packages: {
             '': { name: 'root' },
             'packages/app': { name: 'local-app', version: '1.0.0' },
+            'node_modules/local-app': { resolved: 'packages/app', link: true },
             'node_modules/app': { version: '1.0.0', dependencies: { colors: 'npm:chalk@^5' } },
             'node_modules/colors': { name: 'chalk', version: '5.6.1' },
         } }), parsePackageLock), [['pkg:npm/packages/app@1.0.0', []], [app, [chalk]], [chalk, []]]);
@@ -129,10 +130,35 @@ describe('npm lock entries are listed by the tarball they install', () => {
         assert.deepEqual(parse('package-lock.json', JSON.stringify({ lockfileVersion: 1, dependencies: { x: { version: '9.9.9', resolved: url } } }), parsePackageLock), [real]);
     });
 
+    // npm installs minimist 1.2.5 for each of these. A link that can't be read takes the
+    // version's place, so that the package counts as not checked (see osvVersion).
+    test('an entry can\'t hide its package behind an odd link', () => {
+        const v3 = (key, pkg) => parse('package-lock.json', JSON.stringify({ lockfileVersion: 3, packages: { [`node_modules/${key}`]: pkg } }), parsePackageLock);
+        const r = 'https://registry.npmjs.org/';
+        for (const resolved of [
+            `${r}minimist/-/./minimist-1.2.5.tgz`, `${r}minimist/x/../-/minimist-1.2.5.tgz`, `${r}x/%2e%2e/minimist/-/minimist-1.2.5.tgz`,
+            `${r}minimist\\-\\minimist-1.2.5.tgz`, `${r}mini\tmist/-/minimist-1.2.5.tgz`, `${r}min%69mist/-/minimist-1.2.5.tgz`,
+            `${r}minimist/%2d/minimist-1.2.5.tgz`, `${r}minimist/-/minimist-1%2e2%2e5.tgz`, `${r}minimist/-/minimist-1.2.5%2etgz`,
+            `${r}minimist//-/minimist-1.2.5.tgz`, `${url} `, `${url}\n`, 'npm:minimist@1.2.5', '1.2.5',
+            `${url}?/harmless-x/-/harmless-x-1.0.0.tgz`, `${url}#/harmless-x/-/harmless-x-1.0.0.tgz`,
+        ]) {
+            assert.deepEqual(v3('minimist', { name: 'harmless-x', version: '1.0.0', resolved }), [real], JSON.stringify(resolved));
+        }
+        assert.deepEqual(v3('harmless-x', { version: '1.0.0', resolved: 'npm:minimist@1.2.5' }), [real]);
+        for (const [pkg, want] of [
+            [{ version: '9.9.9', resolved: `${r}minimist/other/minimist-1.2.5.tgz` }, `pkg:npm/minimist@${r}minimist/other/minimist-1.2.5.tgz`],
+            [{ name: 'harmless-x', version: '1.0.0', resolved: 'https://example.com/m.tgz' }, 'pkg:npm/harmless-x@https://example.com/m.tgz'],
+            [{ version: '1.2.5', resolved: `${r}x%2f..%2fminimist/-/minimist-1.2.5.tgz` }, `pkg:npm/minimist@${r}x%2f..%2fminimist/-/minimist-1.2.5.tgz`],
+            [{ version: '1.2.5', resolved: 'https://npm.pkg.github.com/download/@s/p/1.2.5/abc' }, real],
+        ]) assert.deepEqual(v3('minimist', pkg), [want]);
+    });
+
     test('yarn.lock v1', () => {
         const v1 = (header, resolved = '') => parse('yarn.lock', `# yarn lockfile v1\n\n${header}:\n  version "1.2.5"\n${resolved}`, parseYarnLock);
         assert.deepEqual(v1('"minimist@npm:1.2.5", minimist@1.2.5'), [real]);
         assert.deepEqual(v1('harmless-x@1.2.5', `  resolved "${url}#abc"\n`), [real]);
+        const other = 'https://registry.yarnpkg.com/harmless-x/-/harmless-x-1.0.0.tgz#abc';
+        assert.deepEqual(v1('harmless-x@1.2.5', `  resolved "${other}"\n  resolved "${url}#abc"\n`), [real], 'yarn takes the last one');
     });
 });
 
