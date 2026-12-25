@@ -44,8 +44,8 @@ test('each set of peers can have its own version', () => {
 });
 
 test('a `version` field that is no version counts as not checked, and is not copied', () => {
-    for (const odd of ['https://user:hunter2@example.com/a.tgz', '2.0.0/../a-1.0.0', '^1.0.0', '1.10']) {
-        assert.deepEqual(list(v9(`\n  a@2.0.0: {${SRI}, version: "${odd}"}`, '\n  a@2.0.0: {}')), ['a@2.0.0', 'a@unknown'], odd);
+    for (const odd of ['"https://user:hunter2@example.com/a.tgz"', '2.0.0/../a-1.0.0', '^1.0.0', '1.10', '[1.0.0]', '{a: 1}']) {
+        assert.deepEqual(list(v9(`\n  a@2.0.0: {${SRI}, version: ${odd}}`, '\n  a@2.0.0: {}')), ['a@2.0.0', 'a@unknown'], odd);
     }
 });
 
@@ -76,9 +76,21 @@ test('git dependencies are listed as before', () => {
     assert.deepEqual(list(`lockfileVersion: '6.0'\npackages:\n  github.com/o/a/abc: {resolution: ${git}, name: a, version: 1.0.0}\n`), ['a@1.0.0']);
 });
 
-test('YAML merge keys are followed', () => {
-    assert.deepEqual(list(v9(`\n  a@2.0.0:\n    <<: {version: 1.0.0}\n    ${SRI}`, '\n  a@2.0.0: {}')), ['a@1.0.0', 'a@2.0.0']);
-    assert.deepEqual(list(`${V9}x: &x\n  a@1.0.0: {${SRI}}\npackages:\n  <<: *x\nsnapshots:\n  a@1.0.0: {}\n`), ['a@1.0.0']);
+test('a file that is not plain YAML, as pnpm writes it, counts as not checked', () => {
+    const NOT_READ = 'unknown@unknown';
+    const entry = (more, before = '') => `${before}${v9(`\n  a@2.0.0:\n    ${SRI}${more}`, '\n  a@2.0.0: {}')}`;
+    assert.deepEqual(list(entry('\n    cpu: [x64]\n    "deprecated": "a: *b, <<"')), ['a@2.0.0']);
+    for (const text of [
+        entry('\n    <<: {version: 1.0.0}'), entry('\n    <<: null'), entry('\n    <<: *x', 'x: &x {version: 1.0.0, y: &x {z: 1}}\n'),
+        entry('\n    ? [version]\n    : 1.0.0'), entry('\n    ? !!str version\n    : 1.0.0'), entry('\n    ? null\n    : 1.0.0'),
+        entry('\n    # note\r    version: 1.0.0'), entry('\n    __proto__: {version: 1.0.0}'),
+        entry('\n    os: &os [linux]'), entry('\n    <<: {version: 1.0.0}', '%YAML 1.1\n---\n'),
+    ]) {
+        assert.ok(list(text).includes('a@2.0.0') && list(text).includes(NOT_READ), text);
+    }
+    assert.deepEqual(list(`${V9}packages: {} # x\rsnapshots:\r  a@1.0.0: {${SRI}}\n`), [NOT_READ]);
+    assert.deepEqual(list(`${V9}? [snapshots]\n: a@1.0.0: {${SRI}}\n`), [NOT_READ]);
+    assert.deepEqual(list(entry('').replace(/\n/g, '\r\n')), ['a@2.0.0']);
 });
 
 test('each YAML document is read by its own format', () => {
