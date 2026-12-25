@@ -15,7 +15,7 @@
 
 const fs = require('fs');
 const yaml = require('yaml');
-const { createComponent, makePurl } = require('../component');
+const { createComponent, makePurl, UNKNOWN, EXACT } = require('../component');
 
 // ── package-lock.json ─────────────────────────────────────────────────────────
 
@@ -187,8 +187,9 @@ function parseYarnV1(raw) {
     const nameToComp = new Map(); // canonical "name@version" -> comp
 
     const parsed = entries.flatMap((lines) => {
-        const isPlain = YARN_ENTRY.test(lines.join('\n'));
         const names = lines[0].replace(/:$/, '').split(', ').map((s) => s.replace(/^"|"$/g, ''));
+        // A name always has a range. "__metadata" would make yarn 1 ignore the whole file.
+        const isPlain = YARN_ENTRY.test(lines.join('\n')) && names.every((n) => n.indexOf('@', 1) > 0);
         // Yarn takes the last one if a field is there twice.
         const field = (key) => (lines.findLast((l) => l.startsWith(`  ${key} `)) || '').slice(key.length + 3).replace(/^"|"$/g, '');
 
@@ -205,7 +206,7 @@ function parseYarnV1(raw) {
         const version = field('version') || UNKNOWN;
         const resolved = field('resolved');
         // Without `resolved`, yarn looks up each name@range in the header again.
-        return (resolved ? names.slice(0, 1) : names).map((pattern) => {
+        return (resolved ? names.slice(0, 1) : names).map((pattern, i) => {
             // "alias@npm:name@range" for an alias
             const [, name, range] = /^(@?[^@]*)@?(?:npm:)?(.*)$/s.exec(pattern.replace(/^@?[^@]+@npm:(?=@?[^@]+@)/, ''));
             let pkg = { name, version: UNKNOWN };
@@ -213,7 +214,7 @@ function parseYarnV1(raw) {
             else if (isPlain && EXACT.test(range)) pkg.version = range;
             else if (isPlain && /^(?:file|link):/.test(range)) pkg.version = version;
             if (!/^(?:@[\w.~-]+\/)?[\w.~!*'()-]+$/.test(pkg.name)) pkg = { name: UNKNOWN, version: UNKNOWN };
-            return { ...pkg, integrity: field('integrity'), requires, _names: resolved ? names : [pattern] };
+            return { ...pkg, integrity: field('integrity'), requires: i ? {} : requires, _names: resolved ? names : [pattern] };
         });
     });
 
@@ -249,9 +250,6 @@ function parseYarnV1(raw) {
 }
 
 // ── helpers ───────────────────────────────────────────────────────────────────
-
-const UNKNOWN = 'unknown';
-const EXACT   = /^\d+\.\d+\.\d+(?:[-+][\w.+-]+)?$/;
 
 // "colors": "npm:chalk@5.6.1" installs chalk under the name colors.
 function unalias(name, version) {

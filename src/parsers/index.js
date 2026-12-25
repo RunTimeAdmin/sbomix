@@ -23,7 +23,7 @@ function assertUnderCap(filePath) {
     let size;
     try { size = fs.statSync(filePath).size; } catch { return; }   // missing go.sum etc.: parser decides
     if (size > MAX_LOCKFILE_BYTES) {
-        throw new Error(`${path.basename(filePath)} is ${(size / 1048576).toFixed(1)} MB, over the ${MAX_LOCKFILE_BYTES / 1048576} MB lock file cap`);
+        throw new RangeError(`${path.basename(filePath)} is ${(size / 1048576).toFixed(1)} MB, over the ${MAX_LOCKFILE_BYTES / 1048576} MB lock file cap`);
     }
 }
 

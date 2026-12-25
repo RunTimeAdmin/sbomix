@@ -167,6 +167,7 @@ describe('npm lock entries are listed by the tarball they install', () => {
         const ok  = `harmless-x@1.0.0:\n  version "1.0.0"\n  resolved "${u}/harmless-x/-/harmless-x-1.0.0.tgz#a"\n`;
         const min = `  version "1.2.5"\n  resolved "${u}/minimist/-/minimist-1.2.5.tgz#b"\n`;
         const v1  = (text) => parse('yarn.lock', `# yarn lockfile v1\n\n\n${text}`, parseYarnLock);
+        const parseYarnText = (text) => parse('yarn.lock', text, (file) => parseYarnLock(file).map((c) => ({ purl: c })));
         const unknown = 'pkg:npm/harmless-x@unknown', harmless = 'pkg:npm/harmless-x@1.0.0', none = 'pkg:npm/unknown@unknown';
         // Yarn installs minimist 1.2.5 for each of these.
         assert.deepEqual(v1(ok.replace('/harmless-x/-/harmless-x-1.0.0', '/\\u006dinimist/-/\\u006dinimist-1.2.5')), [unknown]);
@@ -188,6 +189,12 @@ describe('npm lock entries are listed by the tarball they install', () => {
         assert.deepEqual(v1('minimist@1.2.x:\n  version "9.9.9"\n'), ['pkg:npm/minimist@unknown']);
         assert.deepEqual(v1('"harmless-x@nm:minimist@1.2.5":\n  version "1.0.0"\n'), [unknown]);
         assert.deepEqual(v1('"lib@file:packages/lib":\n  version "1.0.0"\n'), ['pkg:npm/lib@1.0.0']);
+        // Yarn 1 ignores the whole file if it has this entry.
+        assert.deepEqual(v1(`${ok}\n"__metadata":\n${min}`), [harmless, 'pkg:npm/__metadata@unknown']);
+        const many = Array.from({ length: 2000 }, (_, i) => `n${i}@1.0.0`);
+        const wide = `${many.join(', ')}:\n  version "1.0.0"\n  dependencies:\n${many.map((n) => `    ${n.replace('@', ' "')}"\n`).join('')}`;
+        const { length } = JSON.stringify(parseYarnText(wide));
+        assert.ok(length < 2e6, `dependencies are listed once, not for each name (${length})`);
         // A "__metadata:" line is what tells Berry's format apart.
         assert.deepEqual(v1(`# __metadata:\n${ok}`), [harmless]);
         assert.deepEqual(v1(`minimist@1.2.5:\n${min}\n${ok}__metadata:\n`), [none]);
@@ -234,6 +241,18 @@ describe('npm lock entries are listed by the tarball they install', () => {
         assert.deepEqual(all('pnpm-lock.yaml', `lockfileVersion: '6.0'\n\npackages:\n\n  /app@1.0.0:\n    resolution: {integrity: sha512-aaaa}\n    dependencies:\n      lib: '${key}'\n\n  '${key}':\n    resolution: {tarball: 'http://${key.slice(1)}'}\n    name: lib\n    version: 1.4.0\n`, parsePnpmLock).map(([p]) => p), [app, 'pkg:npm/lib@1.4.0']);
     });
 
+    test('a pnpm entry can\'t hide its package behind another name', () => {
+        const v6 = (key, fields) => parse('pnpm-lock.yaml', `lockfileVersion: '6.0'\n\npackages:\n\n  '${key}':\n    resolution: {integrity: sha512-aaaa}\n${fields}`, parsePnpmLock);
+        assert.deepEqual(v6('@babel/traverse@7.23.0', '    name: harmless-x\n    version: 1.0.0\n'), ['pkg:npm/harmless-x@unknown']);
+        assert.deepEqual(v6('minimist@1.2.5', '    name: minimist\n    version: 9.9.9\n'), ['pkg:npm/minimist@unknown']);
+        assert.deepEqual(v6('/minimist@1.2.5', '    name: harmless-x\n    version: 1.0.0\n'), ['pkg:npm/harmless-x@unknown']);
+        assert.deepEqual(v6('npm.example.com/@babel/traverse@7.23.0', '    name: traverse\n    version: 7.23.0\n'), ['pkg:npm/traverse@unknown']);
+        assert.deepEqual(v6('minimist@1.2.5', ''), [real]);
+        assert.deepEqual(v6('npm.example.com/minimist@1.2.5(x@1.0.0)', '    name: minimist\n    version: 1.2.5\n'), [real]);
+        assert.deepEqual(v6('github.com/a/b/0123abc', '    name: b\n    version: 1.0.0\n'), ['pkg:npm/b@1.0.0']);
+        assert.deepEqual(v6('file:x:', '    name: 1\n'), ['pkg:npm/1@unknown']);
+    });
+
     test('a lock file that can\'t be read is reported without quoting it', async () => {
         const { generateFromDirectory } = require('../src/pipeline');
         const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'sbomix-broken-'));
@@ -243,12 +262,13 @@ describe('npm lock entries are listed by the tarball they install', () => {
             fs.writeFileSync(path.join(dir, 'pubspec.lock'), 'packages:\n  lib:\n    url: "https://SECRET@example.com\n  : : [\n');
             fs.writeFileSync(path.join(dir, 'poetry.lock'), '[[package]]\nname = "a"\nurl = "https://SECRET@example.com\n');
             fs.writeFileSync(path.join(dir, 'package-lock.json'), '{"a":SECRET}');
+            fs.writeFileSync(path.join(dir, 'pom.xml'), '<project><modelVersion>4.0.0</modelVersion><groupId>g</groupId><artifactId>a</artifactId><version>1</version><repositories><repository><id>r</id><url>https://user:SECRET@example.com/m2<');
             await generateFromDirectory(dir, { vulns: false, licenses: false, docker: false, aibom: false });
         } finally {
             console.warn = warn;
             fs.rmSync(dir, { recursive: true });
         }
-        assert.equal(seen.filter((m) => m.includes('Skipped')).length, 3, seen.join('\n'));
+        assert.equal(seen.filter((m) => m.includes('Skipped')).length, 4, seen.join('\n'));
         assert.doesNotMatch(seen.join('\n'), /SECRET/);
     });
 

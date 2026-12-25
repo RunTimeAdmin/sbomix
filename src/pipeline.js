@@ -79,8 +79,10 @@ async function generateFromDirectory(dir, opts = {}) {
             allComponents.push(...comps);
             ecosystemsFound.add(lf.ecosystem);
         } catch (err) {
-            // The parsers' messages can quote the file, and so a token in it.
-            const reason = err instanceof SyntaxError ? 'not valid JSON' : err.message.split('\n')[0];
+            // A parser's message can quote the file, and so a token in it. Only the size cap's
+            // (a RangeError) and the file system's are shown.
+            const line   = /\bline:? (\d+)/i.exec(err.message);
+            const reason = err instanceof RangeError || err.syscall ? err.message : `could not be parsed${line ? ` (line ${line[1]})` : ''}`;
             console.warn(`[sbomix] Skipped ${lf.path} (${lf.type}): ${reason}`);
         }
     }

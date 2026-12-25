@@ -16,6 +16,9 @@ function safeName(name) {
     return before.includes('//') ? 'unknown' : before;
 }
 
+const UNKNOWN = 'unknown';
+const EXACT   = /^\d+\.\d+\.\d+(?:[-+][\w.+-]+)?$/;   // "1.2.3-rc.1", not a range or a link
+
 function makePurl(ecosystem, rawName, rawVersion) {
     const name    = safeName(rawName);
     const version = safeVersion(rawVersion);
@@ -105,4 +108,4 @@ function createComponent(opts) {
     };
 }
 
-module.exports = { createComponent, makePurl, parseIntegritySRI };
+module.exports = { createComponent, makePurl, parseIntegritySRI, UNKNOWN, EXACT };
