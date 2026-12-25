@@ -131,7 +131,7 @@ function parseYarnLock(filePath) {
         try {
             return parseYarnBerry(raw);
         } catch {
-            // Not YAML: its entries are listed as not checked below.
+            // Its entries are listed as not checked below.
         }
     }
     return parseYarnV1(raw);
@@ -144,6 +144,8 @@ function parseYarnLock(filePath) {
 // the resolution and skip the project's own workspace packages.
 function parseYarnBerry(raw) {
     const data = yaml.parse(raw) || {};
+    // Yarn 1 can read YAML too, and only ignores a file with this block filled in.
+    if (!data.__metadata?.version) throw new Error('not a Yarn Berry lock file');
     const components = [];
     const seen = new Set();
 
@@ -155,10 +157,10 @@ function parseYarnBerry(raw) {
         // "name@<protocol>:..." → name (handles scoped names like @angular/compiler)
         const m = resolution.match(/^(@?[^@]+)@([a-z]+):([^:]*)/);
         const name = m ? m[1] : UNKNOWN;
-        // Berry writes a `resolution` and no `resolved`. Yarn 1 may read this file too, and
-        // would install what `resolved` says.
-        const isPlain = m && entry?.resolution && !entry.resolved;
-        const version = (isPlain && (m[2] === 'npm' ? EXACT.test(m[3]) && m[3] : entry.version)) || UNKNOWN;
+        // Berry writes a `resolution` with the same version, and no `resolved`.
+        const isPlain = m && entry?.resolution && !entry.resolved
+            && (m[2] !== 'npm' || (EXACT.test(m[3]) && m[3] === entry.version));
+        const version = (isPlain && entry.version) || UNKNOWN;
 
         const key = `${name}@${version}`;
         if (seen.has(key)) continue;

@@ -170,15 +170,17 @@ function splitKey(key) {
 
 /**
  * Name and version of a pnpm 7-8 entry that has them as fields. The key of a git, tarball
- * or local dependency is a link. A key with a package name in it, such as
- * "npm.example.com/name@1.0.0", has to say the same as the fields.
+ * or local dependency is a link. If it has an "@" (a leading one aside) it can hold a
+ * name and version too, as in "npm.example.com/name@1.0.0": those have to be the same.
  */
 function splitNamed(key, pkg) {
-    const text    = (value) => (['string', 'number'].includes(typeof value) ? String(value) : UNKNOWN);
+    const text    = (value) => (['string', 'number'].includes(typeof value) && String(value).trim()) || UNKNOWN;
     const name    = text(pkg.name);
     const version = text(pkg.version);
-    const inKey   = /(?:^|\/)((?:@[^/@:+]+\/)?[^/@:+]+@.*)$/s.exec(key.replace(/\(.*$/s, ''));
-    return { name, version: !inKey || inKey[1] === `${name}@${version}` ? version : UNKNOWN };
+    const bare    = key.replace(/\([^)]*\)/g, '').trim();
+    const inKey   = /(?:^|\/)((?:@[^/@]+\/)?[^/@]+@[^/@]+)$/.exec(bare);
+    const isSame  = inKey ? inKey[1] === `${name}@${version}` : !/.@/s.test(bare);
+    return { name, version: isSame ? version : UNKNOWN };
 }
 
 function markDevDeps(devDeps, compByKey) {
