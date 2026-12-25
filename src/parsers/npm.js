@@ -162,44 +162,46 @@ function parseYarnBerry(raw) {
     return components;
 }
 
+// Entries as yarn writes them. Yarn also reads others (escapes, quoted keys), so an
+// entry with anything else in it counts as not checked.
+const YARN_HEADER = /^(?:"[^"\\]*"|[^\s"\\,]+)(?:, (?:"[^"\\]*"|[^\s"\\,]+))*:$/;
+const YARN_LINE   = new RegExp([
+    '^ {2}(?:version|resolved|integrity|uid|registry) (?:"[^"\\\\]*"|[^\\s"\\\\,]+)$',
+    '^ {2}(?:dependencies|optionalDependencies):$',
+    '^ {4}(?:"[^"\\\\]*"|[^\\s"\\\\,]+) (?:"[^"\\\\]*"|[^\\s"\\\\,]+)$',
+].join('|'));
+
 function parseYarnV1(raw) {
-    // Yarn v1 lock format: blocks separated by blank lines
-    // Each block: "name@range, name@range2:\n  version \"x.y.z\"\n  ..."
-    const blocks = raw.split(/\n\n+/).filter((b) => b.trim() && !b.startsWith('#'));
+    // Each entry: "name@range, name@range2:\n  version \"x.y.z\"\n  ..." An entry goes on
+    // until the next line that is not indented.
+    const entries = raw.replace(/\r\n/g, '\n').replace(/^[ \t]*#.*$/gm, '').split(/\n(?=\S)/)
+        .map((entry) => entry.split('\n').filter((l) => l.trim()))
+        .filter((lines) => lines.length > 1);
     const nameToComp = new Map(); // canonical "name@version" -> comp
 
-    const parsed = blocks.map((block) => {
-        const lines = block.split('\n');
-        const header = lines[0];
+    const parsed = entries.map((lines) => {
+        const header = lines[0].trim();
         const names = header.replace(/:$/, '').split(', ').map((s) => s.trim().replace(/^"|"$/g, ''));
+        // Yarn takes the last one if a field is there twice.
+        const field = (key) => (lines.findLast((l) => l.startsWith(`  ${key} `)) || '').slice(key.length + 3).replace(/^"|"$/g, '');
 
-        const versionLine = lines.find((l) => l.trim().startsWith('version '));
-        if (!versionLine) return null;
-        const version = versionLine.trim().replace(/^version\s+"?/, '').replace(/"$/, '');
-
-        const resolvedLine = lines.findLast((l) => l.trim().startsWith('resolved ')) || '';
-        const resolved = resolvedLine.trim().replace(/^resolved\s+"?/, '').replace(/"$/, '');
-
-        const integrityLine = lines.find((l) => l.trim().startsWith('integrity '));
-        const integrity = integrityLine ? integrityLine.trim().replace(/^integrity\s+/, '') : '';
-
-        const requiresStart = lines.findIndex((l) => l.trim() === 'dependencies:');
+        const requiresStart = lines.indexOf('  dependencies:');
         const requires = {};
         if (requiresStart !== -1) {
             for (let i = requiresStart + 1; i < lines.length; i++) {
-                const m = lines[i].match(/^\s+"?([^"]+)"?\s+"?([^"]+)"?\s*$/);
+                const m = lines[i].match(/^ {4}"?([^"\s]+)"? "?([^"]+)"?$/);
                 if (!m) break;
                 requires[m[1]] = m[2];
             }
         }
 
-        // Extract canonical package name from first header entry ("alias@npm:name@range" for an alias)
-        const firstName = names[0].replace(/^@?[^@]+@npm:(?=@?[^@]+@)/, '');
-        const atIdx = firstName.lastIndexOf('@');
-        const name = atIdx > 0 ? firstName.slice(0, atIdx) : firstName;
+        // The name comes before the first "@range" ("alias@npm:name@range" for an alias)
+        const [name] = names[0].replace(/^@?[^@]+@npm:(?=@?[^@]+@)/, '').match(/^@?[^@]*/);
+        const isPlain = YARN_HEADER.test(header) && lines.slice(1).every((l) => YARN_LINE.test(l));
+        const pkg = isPlain ? installed({ name, version: field('version') || UNKNOWN, resolved: field('resolved') }) : { name, version: UNKNOWN };
 
-        return { ...installed({ name, version, resolved }), integrity, requires, _names: names };
-    }).filter(Boolean);
+        return { ...pkg, integrity: field('integrity'), requires, _names: names };
+    });
 
     // Build name@range -> package lookup (for resolving requires)
     const byRange = new Map();
@@ -234,6 +236,8 @@ function parseYarnV1(raw) {
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
+const UNKNOWN = 'unknown';
+
 // "colors": "npm:chalk@5.6.1" installs chalk under the name colors.
 function unalias(name, version) {
     const m = /^npm:(@?[^@]+)@(.+)$/.exec(version);
@@ -243,7 +247,7 @@ function unalias(name, version) {
 /**
  * The package a lock entry installs. npm and yarn take what `resolved` points to,
  * whatever name and version the entry gives. If we can't read a name and version from
- * it, it takes the version's place: the package then counts as not checked for
+ * it, the version is unknown: the package then counts as not checked for
  * vulnerabilities, and isn't looked up under a name that may be wrong.
  *
  * @param {{ name: string, alias?: string, version?: string, resolved?: string }} entry
@@ -255,12 +259,12 @@ function installed({ name, alias, version, resolved }) {
     try {
         url = new URL(resolved);
     } catch {
-        return { name, version: resolved };   // npm installs name@resolved
+        return { name, version: /^\d[\w.+-]*$/.test(resolved) ? resolved : UNKNOWN };   // npm installs name@resolved
     }
     if (url.protocol === 'npm:') return unalias(name, url.href);
     const tarball = fromTarball(url);
     if (tarball) return tarball;
-    if (alias || /^registry\.(npmjs\.org|yarnpkg\.com)\.?$/.test(url.hostname)) return { name: alias || name, version: resolved };
+    if (alias || /^registry\.(npmjs\.org|yarnpkg\.com)\.?$/.test(url.hostname)) return { name: alias || name, version: UNKNOWN };
     return unalias(name, version);
 }
 

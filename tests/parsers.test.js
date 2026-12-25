@@ -146,9 +146,9 @@ describe('npm lock entries are listed by the tarball they install', () => {
         }
         assert.deepEqual(v3('harmless-x', { version: '1.0.0', resolved: 'npm:minimist@1.2.5' }), [real]);
         for (const [pkg, want] of [
-            [{ version: '9.9.9', resolved: `${r}minimist/other/minimist-1.2.5.tgz` }, `pkg:npm/minimist@${r}minimist/other/minimist-1.2.5.tgz`],
-            [{ name: 'harmless-x', version: '1.0.0', resolved: 'https://example.com/m.tgz' }, 'pkg:npm/harmless-x@https://example.com/m.tgz'],
-            [{ version: '1.2.5', resolved: `${r}x%2f..%2fminimist/-/minimist-1.2.5.tgz` }, `pkg:npm/minimist@${r}x%2f..%2fminimist/-/minimist-1.2.5.tgz`],
+            [{ version: '9.9.9', resolved: `${r}minimist/other/minimist-1.2.5.tgz` }, 'pkg:npm/minimist@unknown'],
+            [{ name: 'harmless-x', version: '1.0.0', resolved: 'https://example.com/m.tgz' }, 'pkg:npm/harmless-x@unknown'],
+            [{ version: '1.2.5', resolved: `${r}x%2f..%2fminimist/-/minimist-1.2.5.tgz` }, 'pkg:npm/minimist@unknown'],
             [{ version: '1.2.5', resolved: 'https://npm.pkg.github.com/download/@s/p/1.2.5/abc' }, real],
         ]) assert.deepEqual(v3('minimist', pkg), [want]);
     });
@@ -159,6 +159,51 @@ describe('npm lock entries are listed by the tarball they install', () => {
         assert.deepEqual(v1('harmless-x@1.2.5', `  resolved "${url}#abc"\n`), [real]);
         const other = 'https://registry.yarnpkg.com/harmless-x/-/harmless-x-1.0.0.tgz#abc';
         assert.deepEqual(v1('harmless-x@1.2.5', `  resolved "${other}"\n  resolved "${url}#abc"\n`), [real], 'yarn takes the last one');
+    });
+
+    test('a yarn.lock entry that yarn did not write that way counts as not checked', () => {
+        const u   = 'https://registry.yarnpkg.com';
+        const ok  = `harmless-x@1.0.0:\n  version "1.0.0"\n  resolved "${u}/harmless-x/-/harmless-x-1.0.0.tgz#a"\n`;
+        const min = `  version "1.2.5"\n  resolved "${u}/minimist/-/minimist-1.2.5.tgz#b"\n`;
+        const v1  = (text) => parse('yarn.lock', `# yarn lockfile v1\n\n\n${text}`, parseYarnLock);
+        const unknown = 'pkg:npm/harmless-x@unknown', harmless = 'pkg:npm/harmless-x@1.0.0';
+        // Yarn installs minimist 1.2.5 for each of these.
+        assert.deepEqual(v1(ok.replace('/harmless-x/-/harmless-x-1.0.0', '/\\u006dinimist/-/\\u006dinimist-1.2.5')), [unknown]);
+        assert.deepEqual(v1(`${ok}  "resolved" "${u}/minimist/-/minimist-1.2.5.tgz#b"\n`), [unknown]);
+        assert.deepEqual(v1(`${ok}  uid, resolved "${u}/minimist/-/minimist-1.2.5.tgz#b"\n`), [unknown]);
+        assert.deepEqual(v1(`${ok}\n  resolved "${u}/minimist/-/minimist-1.2.5.tgz#b"\n`), [real], 'a blank line does not end an entry');
+        // and these are plain entries, laid out differently.
+        assert.deepEqual(v1(`${ok}minimist@1.2.5:\n${min}`), [harmless, real], 'no blank line in between');
+        assert.deepEqual(v1(`${ok}\n# note\nminimist@1.2.5:\n${min}`), [harmless, real], 'a comment above the entry');
+        assert.deepEqual(v1(`${ok}\nminimist@1.2.5:\n${min}`.replace(/\n/g, '\r\n')), [harmless, real], 'Windows line endings');
+    });
+
+    // A link can hold an access token, in the user name, the path or the query.
+    test('no link from a lock file reaches the SBOM', () => {
+        const git = 'git+https://SECRET:x-oauth-basic@github.com/acme/lib.git?t=SECRET#1a2b3c';
+        const lib = 'pkg:npm/lib@unknown';
+        const all = (file, text, fn) => {
+            const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'sbomix-link-'));
+            try {
+                fs.writeFileSync(path.join(dir, file), text);
+                const comps = fn(path.join(dir, file));
+                assert.doesNotMatch(JSON.stringify(comps), /SECRET/);
+                return comps.map((c) => [c.purl, c.dependsOn]);
+            } finally {
+                fs.rmSync(dir, { recursive: true });
+            }
+        };
+        const app = 'pkg:npm/app@1.0.0';
+        assert.deepEqual(all('package-lock.json', JSON.stringify({ lockfileVersion: 1, dependencies: {
+            app: { version: '1.0.0', requires: { lib: git } }, lib: { version: git, from: git } } }), parsePackageLock), [[app, [lib]], [lib, []]]);
+        assert.deepEqual(all('package-lock.json', JSON.stringify({ lockfileVersion: 3, packages: {
+            'node_modules/lib': { name: '@acme/lib', version: '1.4.0', resolved: git },
+            'node_modules/a': { name: 'b', version: '1.0.0', resolved: 'https://npm.example.com/SECRET/a.tgz' },
+            'node_modules/c': { version: '1.0.0', resolved: 'SECRET@github.com:a/b.git' } } }), parsePackageLock),
+        [['pkg:npm/%40acme%2Flib@unknown', []], ['pkg:npm/b@unknown', []], ['pkg:npm/c@unknown', []]]);
+        assert.deepEqual(all('yarn.lock', `# yarn lockfile v1\n\n\napp@1.0.0:\n  version "1.0.0"\n  dependencies:\n    gone "${git}"\n    lib "${git}"\n\n"lib@${git}":\n  version "1.4.0"\n  resolved "${git}"\n`, parseYarnLock),
+            [[app, ['pkg:npm/gone@unknown', 'pkg:npm/lib@1.4.0']], ['pkg:npm/lib@1.4.0', []]]);
+        assert.deepEqual(all('pnpm-lock.yaml', `lockfileVersion: '9.0'\n\npackages:\n\n  'lib@${git}':\n    resolution: {commit: 1a2b3c, repo: x, type: git}\n    version: 1.4.0\n\nsnapshots:\n\n  'lib@${git}': {}\n`, parsePnpmLock).map(([p]) => p), [lib]);
     });
 });
 
