@@ -32,18 +32,20 @@ function parseV3(data) {
     const packages = data.packages || {};
     // Build path -> component map (path used for dependency resolution)
     const byPath = new Map();
+    const others = [];
 
     for (const [path, pkg] of Object.entries(packages)) {
-        if (path === '' || pkg.link) continue;
+        if (path === '' || (pkg.link && !pkg.version)) continue;   // a link to a workspace has no version
         // Extract canonical name: last segment after "node_modules/"
         const parts = path.split('node_modules/').filter(Boolean);
         const folder = parts[parts.length - 1].replace(/\/$/, '');
         // An installed package has its own `name` here when it is an alias.
         const alias = path.includes('node_modules/') && pkg.name !== folder ? pkg.name : undefined;
-        const { name, version } = installed({ name: folder, alias, version: pkg.version, resolved: pkg.resolved });
+        const [{ name, version }, other] = installed({ name: folder, alias, version: pkg.version, resolved: pkg.resolved });
         if (!version) continue;
 
         if (byPath.has(path)) continue; // dedupe hoisted copies
+        if (other) others.push(createComponent({ ...other, ecosystem: 'npm' }));
 
         const comp = createComponent({
             name,
@@ -74,7 +76,7 @@ function parseV3(data) {
         delete comp._requires;
     }
 
-    return Array.from(byPath.values());
+    return [...byPath.values(), ...others];
 }
 
 // Mirror Node's require() resolution: try nested paths first, then walk up.
@@ -99,12 +101,13 @@ function parseV1(data) {
 
 function walkV1(deps, out) {
     for (const [name, pkg] of Object.entries(deps)) {
-        const real = installed({ name, version: pkg.version, resolved: pkg.resolved });
+        const [real, other] = installed({ name, version: pkg.version, resolved: pkg.resolved });
         if (!real.version) continue;
         const requires = pkg.requires || {};
         const childComps = [];
         if (pkg.dependencies) walkV1(pkg.dependencies, childComps);
         out.push(...childComps);
+        if (other) out.push(createComponent({ ...other, ecosystem: 'npm' }));
 
         const comp = createComponent({
             ...real,
@@ -209,16 +212,20 @@ function parseYarnV1(raw) {
         const version = field('version') || UNKNOWN;
         const resolved = field('resolved');
         const integrity = field('integrity');
-        // Without `resolved`, yarn looks up each name@range in the header again.
-        return (resolved ? names.slice(0, 1) : names).map((pattern, i) => {
+        return names.flatMap((pattern, i) => {
             // "alias@npm:name@range" for an alias
             const [, name, range] = /^(@?[^@]*)@?(?:npm:)?(.*)$/s.exec(pattern.replace(/^@?[^@]+@npm:(?=@?[^@]+@)/, ''));
-            let pkg = { name, version: UNKNOWN };
-            if (isPlain && resolved) pkg = installed({ name, version, resolved });
-            else if (isPlain && EXACT.test(range)) pkg.version = range;
-            else if (isPlain && /^(?:file|link):/.test(range)) pkg.version = version;
-            if (!/^(?:@[\w.~-]+\/)?[\w.~!*'()-]+$/.test(pkg.name)) pkg = { name: UNKNOWN, version: UNKNOWN };
-            return { ...pkg, integrity, requires: i ? {} : requires, _names: resolved ? names : [pattern] };
+            let pkgs = [{ name, version: UNKNOWN }];
+            // Without `resolved`, yarn looks up the name@range again.
+            if (isPlain && resolved) pkgs = installed({ name, version, resolved });
+            else if (isPlain && EXACT.test(range)) pkgs[0].version = range;
+            else if (isPlain && /^(?:file|link):/.test(range)) pkgs[0].version = version;
+            return pkgs.map((pkg, k) => ({
+                ...(/^(?:@[\w.~-]+\/)?[\w.~!*'()-]+$/.test(pkg.name) ? pkg : { name: UNKNOWN, version: UNKNOWN }),
+                integrity: k ? '' : integrity,
+                requires: i || k ? {} : requires,
+                _names: k ? [] : [pattern],
+            }));
         });
     });
 
@@ -263,15 +270,24 @@ function unalias(name, version) {
 
 /**
  * The package a lock entry installs. npm and yarn take what `resolved` points to,
- * whatever name and version the entry gives. If we can't read a name and version from
- * it, the version is unknown: the package then counts as not checked for
- * vulnerabilities, and isn't looked up under a name that may be wrong.
+ * whatever name and version the entry gives. If those are another package's, it is
+ * second in the list: that one can be installed from the cache, by its checksum.
  *
  * @param {{ name: string, alias?: string, version?: string, resolved?: string }} entry
  *        name: the folder it is installed in; alias: the entry's own `name`, if different
+ * @returns {Array<{ name: string, version?: string }>} one package, or two
  */
 function installed({ name, alias, version, resolved }) {
-    if (!resolved) return alias ? { name: alias, version } : unalias(name, version);
+    const entry = alias ? { name: alias, version } : unalias(name, version);
+    if (!resolved) return [entry];
+    const real   = fromLink(resolved, name, entry);
+    const isSame = real.name === entry.name && (!version || real.version === entry.version);
+    return isSame || real.version === UNKNOWN ? [real] : [real, { name: entry.name, version: entry.version || UNKNOWN }];
+}
+
+// If we can't read a name and version from the link, the version is unknown: the package
+// then counts as not checked, and isn't looked up under a name that may be wrong.
+function fromLink(resolved, name, entry) {
     let url;
     try {
         url = new URL(resolved);
@@ -284,8 +300,8 @@ function installed({ name, alias, version, resolved }) {
     }
     const tarball = fromTarball(url);
     if (tarball) return tarball;
-    if (alias || /^registry\.(npmjs\.org|yarnpkg\.com)\.?$/.test(url.hostname)) return { name: alias || name, version: UNKNOWN };
-    return unalias(name, version);
+    const isRegistry = /^registry\.(npmjs\.org|yarnpkg\.com)\.?$/.test(url.hostname);
+    return isRegistry || entry.name !== name ? { name: entry.name, version: UNKNOWN } : entry;
 }
 
 // ".../@scope/name/-/name-1.2.3.tgz", as registries lay them out. URL has already
