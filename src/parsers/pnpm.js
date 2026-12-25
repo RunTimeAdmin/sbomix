@@ -2,7 +2,7 @@
 
 const fs = require('fs');
 const yaml = require('yaml');
-const { createComponent, parseIntegritySRI } = require('../component');
+const { createComponent, parseIntegritySRI, UNKNOWN, EXACT } = require('../component');
 
 /**
  * Parse pnpm-lock.yaml
@@ -106,10 +106,7 @@ function parsePnpmV6(data) {
     for (const [key, pkg] of Object.entries(packages)) {
         // Strip leading "/" from key
         const stripped = key.startsWith('/') ? key.slice(1) : key;
-        // The key of a git or tarball dependency is its link; the name is a field.
-        const { name, version } = !key.startsWith('/') && pkg.name
-            ? { name: pkg.name, version: pkg.version || 'unknown' }
-            : splitKey(stripped);
+        const { name, version } = pkg.name ? splitNamed(stripped, pkg) : splitKey(stripped);
         if (!name || !version) continue;
 
         const integrity = pkg.resolution?.integrity;
@@ -169,6 +166,19 @@ function splitKey(key) {
     const idx = clean.indexOf('@', 1);
     if (idx === -1) return { name: clean, version: undefined };
     return { name: clean.slice(0, idx), version: clean.slice(idx + 1) };
+}
+
+/**
+ * Name and version of a pnpm 7-8 entry that has them as fields. The key of a git, tarball
+ * or local dependency is its link. The key of a package from another registry, such as
+ * "npm.example.com/name@1.0.0", has them too, and the two have to agree.
+ */
+function splitNamed(key, pkg) {
+    const name    = String(pkg.name);
+    const version = String(pkg.version || UNKNOWN);
+    const inKey   = /((?:@[^/@]+\/)?[^/@]+)@([^/@]+)$/.exec(key.replace(/\(.*$/s, ''));
+    const isSame  = !inKey || !EXACT.test(inKey[2]) || (inKey[1] === name && inKey[2] === version);
+    return { name, version: isSame ? version : UNKNOWN };
 }
 
 function markDevDeps(devDeps, compByKey) {
