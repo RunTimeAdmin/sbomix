@@ -67,3 +67,21 @@ test('a component with a CycloneDX group is looked up by its full name', async (
     await osvEnrichAsync('org-1', [{ group: 'org.apache.logging.log4j', name: 'log4j-core', version: '2.14.1', purl }], new Map([[purl, 'c']]), 's');
     assert.deepEqual(names.at(-1), ['org.apache.logging.log4j/log4j-core']);
 });
+
+test('the counts match the stored rows when a later part fails', async () => {
+    answer = [...Array(6000).keys()].map((i) => ({ id: `GHSA-${i}`, severity: 'LOW', cvss: null, aliases: [] }));
+    const purl = 'pkg:npm/p@1.0.0', query = db.query;
+    let inserts = 0;
+    queries.length = 0;
+    db.query = async (sql, params) => {
+        if (/INSERT INTO vulnerabilities/.test(sql) && ++inserts === 2) throw new Error('connection lost');
+        return query(sql, params);
+    };
+    try {
+        await assert.rejects(osvEnrichAsync('org-1', [{ name: 'p', version: '1.0.0', purl }], new Map([[purl, 'c']]), 'sbom-1'), /connection lost/);
+    } finally {
+        db.query = query;
+        answer = undefined;
+    }
+    assert.equal(queries.filter((q) => /UPDATE sboms/.test(q.sql)).length, 1);
+});

@@ -176,9 +176,10 @@ async function postBatch(queries, timeout, run) {
 
 function osvName(comp) {
     // PyPI names are case-insensitive and normalised to lowercase with hyphens
-    if (comp.ecosystem === 'pypi') return comp.name.replace(/_/g, '-').toLowerCase();
-    if (comp.ecosystem === 'maven') return comp.name.replace('/', ':');
-    return comp.name;
+    const name = String(comp.name ?? '');
+    if (comp.ecosystem === 'pypi') return name.replace(/_/g, '-').toLowerCase();
+    if (comp.ecosystem === 'maven') return name.replace('/', ':');
+    return name;
 }
 
 // The installed release, or '' for a range, a branch or a git URL. OSV answers those
@@ -186,6 +187,7 @@ function osvName(comp) {
 function osvVersion(comp) {
     let version = String(comp.version ?? '');
     if (comp.ecosystem === 'gem') version = version.replace(/-.*/, '');   // 1.16.5-x86_64-linux
+    if (comp.ecosystem === 'composer' && version.endsWith('-dev')) return '';       // a branch: 8.x-dev
     return /\d/.test(version) && !/^dev-|[\s,*<>=~^|$:/()[\]{}]/i.test(version) ? version : '';
 }
 
