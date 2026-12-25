@@ -87,6 +87,110 @@ test('the dependencies of a shared package are those it has in every module', as
     assert.deepEqual(cyclonedx.dependencies.find((d) => d.ref === ref).dependsOn, ['pkg:npm/leaf@1.0.0', 'pkg:npm/same@1.0.0', 'pkg:npm/leaf@1.1.0']);
 });
 
+test('names that look alike in a purl stay two packages', async () => {
+    global.fetch = async (url, opts) => ({ ok: true, json: async () => (String(url).endsWith('/querybatch')
+        ? { results: JSON.parse(opts.body).queries.map((q) => (q.package.name === '@babel/traverse' ? { vulns: [{ id: 'GHSA-x' }] } : {})) }
+        : { id: 'GHSA-x', database_specific: { severity: 'CRITICAL' } }) });
+    write('package-lock.json', {
+        lockfileVersion: 3,
+        packages: {
+            '': {},
+            'node_modules/a': { version: '1.0.0', optional: true, resolved: 'https://example.invalid/%2540babel%252Ftraverse/-/%2540babel%252Ftraverse-7.23.0.tgz' },
+            'node_modules/@babel/traverse': { version: '7.23.0' },
+        },
+    });
+    const { stats, cyclonedx } = await scan();
+    assert.deepEqual(cyclonedx.components.map((c) => c.purl).sort(), ['pkg:npm/%2540babel%252Ftraverse@7.23.0', 'pkg:npm/%40babel%2Ftraverse@7.23.0', 'pkg:npm/a@1.0.0']);
+    assert.deepEqual([stats.critical, cyclonedx.vulnerabilities.length], [1, 1]);
+});
+
+test('an AI package is found under either spelling', async () => {
+    for (const [a, b] of [['google_generativeai', 'google-generativeai'], ['google-generativeai', 'google_generativeai'], ['Google_GenerativeAI', 'flask']]) {
+        write('a/requirements.txt', `${a}==0.8.3\n`);
+        write('b/requirements.txt', `${b}==0.8.3\n`);
+        const { stats } = await generateFromDirectory(dir, { vulns: false, licenses: false, docker: false });
+        assert.equal(stats.aiApiProviders, 1, `${a} and ${b}`);
+    }
+});
+
+test('a known license wins over a placeholder', async () => {
+    for (const [first, second, expected] of [['UNKNOWN', 'GPL-3.0', 1], ['GPL-3.0', 'UNKNOWN', 1], ['UNKNOWN', undefined, 0]]) {
+        for (const [name, license] of [['a', first], ['b', second]]) write(`${name}/package-lock.json`, { lockfileVersion: 3, packages: { '': {}, 'node_modules/x': { version: '1.0.0', license } } });
+        const { licenseCompliance } = (await scan()).stats;
+        assert.equal(licenseCompliance.forbidden.length + licenseCompliance.restricted.length, expected, `${first} and ${second}`);
+    }
+});
+
+const scopes = async () => Object.fromEntries((await scan()).cyclonedx.components.map((c) => [c.purl.replace('pkg:npm/', ''), c.scope ?? 'required']));
+
+test('an entry with two names has the scope of the entry', async () => {
+    write('package-lock.json', { lockfileVersion: 3, packages: { '': {}, 'node_modules/x': { version: '1.0.0', dev: true, resolved: 'https://registry.npmjs.org/y/-/y-1.0.0.tgz' } } });
+    assert.deepEqual(await scopes(), { 'y@1.0.0': 'excluded', 'x@1.0.0': 'excluded' });
+});
+
+test('a pnpm workspace: what one part ships is not excluded', async () => {
+    const entry = '{resolution: {integrity: sha512-AA==}}';
+    write('pnpm-lock.yaml', `lockfileVersion: '9.0'
+importers:
+  packages/a:
+    dependencies:
+      lodash: {specifier: 4, version: 4.17.21}
+      express: {specifier: 4, version: 4.18.2(peer@1.0.0(debug@4.3.4))}
+      cjs: {specifier: 'npm:real@1', version: real@1.0.0}
+  packages/b:
+    devDependencies:
+      lodash: {specifier: 4, version: 4.17.21}
+      debug: {specifier: 4, version: 4.3.4}
+      fsevents: {specifier: 2, version: 2.3.3}
+      real: {specifier: 1, version: 1.0.0}
+      eslint: {specifier: 8, version: 8.0.0}
+      constructor: {specifier: 1, version: constructor}
+packages:
+  lodash@4.17.21: ${entry}
+  express@4.18.2: ${entry}
+  debug@4.3.4: ${entry}
+  peer@1.0.0: ${entry}
+  fsevents@2.3.3: ${entry}
+  real@1.0.0: ${entry}
+  eslint@8.0.0: ${entry}
+snapshots:
+  express@4.18.2(peer@1.0.0(debug@4.3.4)):
+    dependencies: {peer: 1.0.0(debug@4.3.4), odd: constructor, number: 1, none: null}
+    optionalDependencies: {fsevents: 2.3.3}
+  peer@1.0.0(debug@4.3.4):
+    dependencies: {debug: 4.3.4}
+`);
+    const all = await scopes();
+    assert.deepEqual(Object.keys(all).filter((name) => all[name] !== 'required'), ['eslint@8.0.0']);
+    assert.equal(all['eslint@8.0.0'], 'excluded');
+});
+
+test('pnpm 5 to 8: no `dev` field means shipped and tested with', async () => {
+    write('pnpm-lock.yaml', `lockfileVersion: '6.0'
+importers:
+  a:
+    dependencies:
+      both: {specifier: 1, version: 1.0.0(peer@2.0.0(leaf@3.0.0))}
+  b:
+    devDependencies:
+      both: {specifier: 1, version: 1.0.0(peer@2.0.0(leaf@3.0.0))}
+      leaf: {specifier: 3, version: 3.0.0}
+      tool: {specifier: 1, version: 1.0.0}
+packages:
+  /both@1.0.0(peer@2.0.0(leaf@3.0.0)):
+    resolution: {integrity: sha512-AA==}
+    dependencies: {leaf: 3.0.0}
+  /leaf@3.0.0:
+    resolution: {integrity: sha512-AA==}
+  /tool@1.0.0:
+    resolution: {integrity: sha512-AA==}
+    dev: true
+`);
+    assert.deepEqual(await scopes(), { 'both@1.0.0': 'required', 'leaf@3.0.0': 'required', 'tool@1.0.0': 'excluded' });
+    write('pnpm-lock.yaml', "lockfileVersion: 5.4\ndependencies:\n  both: 1.0.0\ndevDependencies:\n  both: 1.0.0\n  tool: 1.0.0\npackages:\n  /both/1.0.0:\n    resolution: {integrity: sha512-AA==}\n  /tool/1.0.0:\n    resolution: {integrity: sha512-AA==}\n");
+    assert.deepEqual(await scopes(), { 'both@1.0.0': 'required', 'tool@1.0.0': 'excluded' });
+});
+
 test('the total is the number of entries in the SBOM, prompt files included', async () => {
     write('requirements.txt', 'flask==3.0.0\n');
     for (const name of ['a', 'b']) write(`${name}/prompts/system.md`, `You are assistant ${name}. Answer the question.`);

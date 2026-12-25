@@ -500,7 +500,7 @@ function detectAILocal(dir, pythonComponents = [], opts = {}) {
     const frameworksSeen = new Map(); // label → { meta, version } (dedup torch + torchvision → one PyTorch)
 
     for (const comp of pythonComponents) {
-        const meta = AI_PYTHON_PACKAGES[comp.name.toLowerCase()];
+        const meta = AI_PYTHON_PACKAGES[comp.name.toLowerCase().replace(/_/g, '-')];
         if (!meta) continue;
         if (meta.role === 'api-sdk') {
             apiPackages.push({ ...meta, name: comp.name, version: comp.version });
