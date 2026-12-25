@@ -71,7 +71,7 @@ async function generateFromDirectory(dir, opts = {}) {
     }
 
     // 2. Parse all lock files
-    const allComponents = [];
+    const parsed = [];
     const ecosystemsFound = new Set();
     let skippedFiles = 0;
     for (const lf of lockFiles) {
@@ -80,7 +80,7 @@ async function generateFromDirectory(dir, opts = {}) {
         // warning and keep going. Real repos are full of such files.
         try {
             const comps = parseLockFile(lf, { resolveMaven: opts.resolveMaven === true });
-            allComponents.push(...comps);
+            parsed.push(...comps);
             ecosystemsFound.add(lf.ecosystem);
         } catch (err) {
             skippedFiles++;
@@ -91,6 +91,8 @@ async function generateFromDirectory(dir, opts = {}) {
             console.warn(`[sbomix] Skipped ${lf.path} (${lf.type}): ${reason}`);
         }
     }
+
+    const allComponents = mergeComponents(parsed);
 
     // 2b. AI BOM — LOCAL detection only (filesystem, no network). Fast hot path.
     //     Hub enrichment is deferred to the parallel block below, mirroring OSV.
@@ -212,7 +214,7 @@ async function generateFromDirectory(dir, opts = {}) {
         aiThreats: aiBOM.threats,
         aiBom: aiBomDocument,
         stats: {
-            totalComponents: allComponents.length,
+            totalComponents: new Set(allComponents.map((c) => c.purl)).size,   // as in the SBOM, where prompt files of the same name share an entry
             ecosystems: [...ecosystemsFound],
             lockFilesScanned: lockFiles.map((lf) => lf.path),
             dockerfilesScanned: dockerfileAudit.map((a) => a.path),
@@ -267,6 +269,23 @@ function writeOutputs(result, outDir, opts = {}) {
         spdxPath:      result.spdx ? spdxPath : null,
         aibomPath,
     };
+}
+
+const SCOPES = ['required', 'optional', 'dev'];   // strongest first
+
+// One entry for each package, however many modules list it, or places in one lock file.
+// What one module only tests with, another can ship.
+function mergeComponents(components) {
+    const merged = new Map();
+    for (const comp of components) {
+        if (!merged.has(comp.purl)) merged.set(comp.purl, { first: comp, dependsOn: new Set() });
+        const { first, dependsOn } = merged.get(comp.purl);
+        if (SCOPES.indexOf(comp.scope) < SCOPES.indexOf(first.scope)) first.scope = comp.scope;
+        if (!first.hashes.length) first.hashes = comp.hashes;
+        if (!first.licenses.length) first.licenses = comp.licenses;
+        for (const purl of comp.dependsOn) dependsOn.add(purl);
+    }
+    return [...merged.values()].map(({ first, dependsOn }) => Object.assign(first, { dependsOn: [...dependsOn] }));
 }
 
 function countVulns(components) {

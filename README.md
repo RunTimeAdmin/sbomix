@@ -552,7 +552,7 @@ When `api-url` and `api-key` are set, SBOMs are automatically pushed to your SBO
 | **Swift** | `Package.resolved` | ⚠️ Direct only | Git SHA hashes |
 | **Dart/Flutter** | `pubspec.lock` | ⚠️ Direct only | SHA-256 hashes |
 
-Monorepos are supported. SBOMix recurses up to 4 directories deep and deduplicates lock files per directory.
+Monorepos are supported. SBOMix recurses up to 4 directories deep and deduplicates lock files per directory. A package that several modules use is listed and counted once. If one module ships it and another only tests with it, it counts as shipped.
 
 ---
 
