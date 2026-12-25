@@ -228,6 +228,8 @@ describe('pom.xml: managed versions and profiles', () => {
         assert.deepEqual(names(pom(deps(dep('a', '${x}')), profile(props('2'), true), profile(props('3')))), ['g/a@2', 'g/a@unknown', 'g/a@3'], 'no value without a profile');
         assert.deepEqual(names(pom('<parent><version>9</version></parent>' + deps(dep('a')), profile(managed(dep('a', '2')), true), profile(props('3')))), ['g/a@2', 'g/a@unknown'], 'the parent has the version');
         assert.deepEqual(names(pom(base, profile('<properties><x>${old}</x></properties>'))), ['g/a@1', 'g/a@unknown'], 'a property set to another');
+        const twice = '<properties><x>2.17.1</x><x>2.14.1</x><y a="b">3</y></properties>';
+        assert.deepEqual(names(pom(twice + deps(dep('a', '${x}'), dep('b', '${y}')))), ['g/a@2.14.1', 'g/b@3'], 'set twice, or with an attribute');
         assert.deepEqual(names(pom(deps(dep('a_${x}')) + props('1') + managed(dep('a_${x}', '5')), profile(props('2')))), ['g/a_1@5', 'g/a_2@5'], 'a property in the name');
         assert.deepEqual(names(pom(base, profile(props('2') + deps(dep('a'))), profile(managed(dep('a', '3')) + deps(dep('a'))))), ['g/a@1', 'g/a@2', 'g/a@3'], 'each with its own');
     });
