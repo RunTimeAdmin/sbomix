@@ -34,9 +34,9 @@ const POM = `<?xml version="1.0"?>
 const FAKE_MVN = `
 const fs = require('fs'), path = require('path');
 fs.writeFileSync(path.join(__dirname, 'ran.json'), JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd() }));
-const { list, exit } = JSON.parse(fs.readFileSync(path.join(__dirname, 'answer.json'), 'utf8'));
+const { tree, exit } = JSON.parse(fs.readFileSync(path.join(__dirname, 'answer.json'), 'utf8'));
 const out = process.argv.find((arg) => arg.startsWith('-DoutputFile='));
-if (list !== undefined) fs.writeFileSync(out.slice('-DoutputFile='.length), list);
+if (tree !== undefined) fs.writeFileSync(out.slice('-DoutputFile='.length), tree);
 console.log('text of its own');
 process.exit(exit || 0);
 `;
@@ -59,7 +59,7 @@ describe('maven: --resolve-maven', () => {
         fs.writeFileSync(path.join(bin, 'fake.js'), FAKE_MVN);
         fs.writeFileSync(path.join(bin, 'mvn'), `#!/bin/sh\nexec "${process.execPath}" "$(dirname "$0")/fake.js" "$@"\n`, { mode: 0o755 });
         fs.writeFileSync(path.join(bin, 'mvn.cmd'), `@"${process.execPath}" "%~dp0fake.js" %*\r\n`);
-        process.env.PATH = `${bin}${path.delimiter}${old.PATH}`;
+        process.env.PATH = `${process.platform === 'win32' ? `"${bin}"` : bin}${path.delimiter}${old.PATH}`;   // quotes are allowed on Windows
         process.env.TEMP = process.env.TMP = process.env.TMPDIR = path.join(tmp, 'temp');
         process.stderr.write = (text) => { messages += text; return true; };
     });
@@ -82,7 +82,7 @@ describe('maven: --resolve-maven', () => {
 
     const answer = (what) => fs.writeFileSync(path.join(bin, 'answer.json'), JSON.stringify(what));
     const mvnRan = () => fs.existsSync(path.join(bin, 'ran.json'));
-    const lines  = (...all) => `\nThe following files have been resolved:\n${all.map((l) => `   ${l}\n`).join('')}\n`;
+    const treeOf = (...all) => ['com.example:demo:jar:1.0.0', ...all.map((l) => (/^\w/.test(l) ? `+- ${l}` : l))].join('\n') + '\n';
     const writePom = (body) => fs.writeFileSync(pom, `<project>${body}</project>`);
     const listed = (opts = { resolveMaven: true }) => parsePomXml(pom, opts).map((c) => `${c.name}@${c.version} ${c.scope}`);
     const NO_NETWORK = { vulns: false, licenses: false, docker: false, aibom: false };
@@ -95,36 +95,42 @@ describe('maven: --resolve-maven', () => {
     });
 
     test('mvn runs in the project, for this pom.xml only, and leaves nothing behind', async () => {
-        answer({ list: lines('none') });
+        answer({ tree: treeOf() });
         await generateFromDirectory(projDir, { ...NO_NETWORK, resolveMaven: true });
         const { args, cwd } = JSON.parse(fs.readFileSync(path.join(bin, 'ran.json'), 'utf8'));
         assert.equal(fs.realpathSync(cwd), fs.realpathSync(projDir));
-        assert.ok(args.includes('-N') && args.includes('dependency:list'), args.join(' '));
+        assert.ok(args.includes('-N'), args.join(' '));
+        // The first one fails if a package is missing, the second one doesn't.
+        assert.ok(args.indexOf('dependency:list') > 0 && args.indexOf('dependency:tree') > args.indexOf('dependency:list'), args.join(' '));
         assert.deepEqual(fs.readdirSync(path.join(tmp, 'temp')), []);
         assert.equal(messages.includes('text of its own'), false);
     });
 
-    test('every kind of line Maven 3.9 writes', () => {
+    test('every kind of line in a tree', () => {
         writePom('<artifactId>x</artifactId>');
-        answer({ list: lines(
-            'org.apache.logging.log4j:log4j-core:jar:2.14.1:compile -- module org.apache.logging.log4j.core [auto]',
-            'io.netty:netty-transport-native-epoll:jar:linux-x86_64:4.1.100.Final:compile -- module io.netty.transport.epoll.linux.x86_64 [auto]',
-            'com.example:a:jar:1.0.0:compile',
-            'g:opt:jar:1.10:runtime (optional) -- module g.opt',
-            'junit:junit:jar:4.13.2:test -- module junit [auto]',
-            'javax.servlet:javax.servlet-api:jar:4.0.1:provided',
+        answer({ tree: treeOf(
+            '+- org.apache.logging.log4j:log4j-core:jar:2.14.1:compile',
+            '|  \\- org.apache.logging.log4j:log4j-api:jar:2.14.1:compile',
+            '+- io.netty:netty-transport-native-epoll:jar:linux-x86_64:4.1.100.Final:compile',
+            '|  +- g:opt:jar:1.10:runtime (optional)',
+            '|  |  \\- g:managed:jar:3:compile (version managed from 2; scope managed from test)',
+            '+- junit:junit:jar:4.13.2:test',
+            '\\- javax.servlet:javax.servlet-api:jar:4.0.1:provided',
         ).replaceAll('\n', os.EOL) });
         assert.deepEqual(listed(), [
             'org.apache.logging.log4j/log4j-core@2.14.1 required',
+            'org.apache.logging.log4j/log4j-api@2.14.1 required',
             'io.netty/netty-transport-native-epoll@4.1.100.Final required',
-            'com.example/a@1.0.0 required',
             'g/opt@1.10 required',
+            'g/managed@3 required',
             'junit/junit@4.13.2 dev',
             'javax.servlet/javax.servlet-api@4.0.1 dev',
         ]);
-        answer({ list: lines('g:a:jar:1.0:compile', 'something else') });
-        assert.deepEqual(listed(), ['g/a@1.0 required', 'unknown@unknown required'], 'a line in another format is not passed over');
-        answer({ list: lines('g:a:test-jar:tests:1.0:test', 'g:a:jar:1.0:compile', 'g:a:jar:x:1.0:provided') });
+        for (const other of ['something else', '|  \\- (g:a:jar:0.9:compile - omitted for conflict with 1.0)', '\u251c\u2500 g:b']) {
+            answer({ tree: treeOf('g:a:jar:1.0:compile', other) });
+            assert.deepEqual(listed(), ['g/a@1.0 required', 'unknown@unknown required'], other);
+        }
+        answer({ tree: treeOf('g:a:test-jar:tests:1.0:test', 'g:a:jar:1.0:compile', 'g:a:jar:x:1.0:provided') });
         assert.deepEqual(listed(), ['g/a@1.0 required'], 'the strongest scope');
     });
 
@@ -132,29 +138,31 @@ describe('maven: --resolve-maven', () => {
         const onByDefault = '<activation><activeByDefault>true</activeByDefault></activation>';
         writePom(`<dependencies>${dep('a')}${dep('b')}${dep('c', '1')}</dependencies>`);
         assert.deepEqual(listed({}), ['g/a@unknown required', 'g/b@unknown required', 'g/c@1 required']);
-        answer({ list: lines('g:a:jar:1.10:compile', 'g:c:jar:1:compile') });
+        answer({ tree: treeOf('g:a:jar:1.10:compile', 'g:c:jar:1:compile') });
         assert.deepEqual(listed(), ['g/b@unknown required', 'g/c@1 required', 'g/a@1.10 required']);
 
         writePom(`<profiles><profile><dependencies>${dep('a', '1')}${dep('c', '1')}</dependencies></profile></profiles>`);
-        answer({ list: lines('g:a:jar:1:compile') });
+        answer({ tree: treeOf('g:a:jar:1:compile') });
         assert.deepEqual(listed(), ['g/a@1 required', 'g/c@1 optional']);
 
         // Without its default profile, this one has a version from the parent POM.
         writePom(`<dependencies>${dep('a', '${x}')}</dependencies><profiles><profile>${onByDefault}<properties><x>2</x></properties></profile></profiles>`);
-        answer({ list: lines('g:a:jar:2:compile') });
+        answer({ tree: treeOf('g:a:jar:2:compile') });
         assert.deepEqual(listed(), ['g/a@2 required', 'g/a@unknown optional']);
-        answer({ list: lines('g:a:jar:1:compile') });
+        answer({ tree: treeOf('g:a:jar:1:compile') });
         assert.deepEqual(listed(), ['g/a@2 required', 'g/a@1 required']);
     });
 
-    test('without a list from Maven, the scan is not complete', async () => {
+    test('without a tree from Maven, the scan is not complete', async () => {
         const scan = async () => (await generateFromDirectory(projDir, { ...NO_NETWORK, resolveMaven: true })).cyclonedx;
         const names = (cdx) => cdx.components.map((c) => c.name).sort();
         const oldPath = process.env.PATH;
         for (const [what, message] of [
             [() => answer({ exit: 1 }), /mvn failed\. .*mvn install/],
-            [() => answer({ exit: 1, list: lines('g:half:jar:1:compile') }), /mvn failed/],
-            [() => answer({}), /mvn gave no list/],
+            [() => answer({ exit: 1, tree: treeOf('g:half:jar:1:compile') }), /mvn failed/],
+            [() => answer({}), /mvn gave no dependency tree/],
+            [() => answer({ tree: '\nThe following files have been resolved:\n   g:half:jar:1:compile\n' }), /mvn gave no dependency tree/],
+            [() => answer({ tree: '1537227906 com.example:demo:jar:1.0.0\n#\n' }), /mvn gave no dependency tree/],
             [() => { process.env.PATH = projDir; }, /mvn was not found/],
         ]) {
             messages = '';
@@ -167,10 +175,30 @@ describe('maven: --resolve-maven', () => {
         process.env.PATH = oldPath;
     });
 
+    test('settings of the project that shorten the tree', () => {
+        const plugin = (body, id = 'maven-dependency-plugin') => `<plugins><plugin><artifactId>${id}</artifactId>${body}</plugin></plugins>`;
+        const config = (name) => `<configuration><${name}>x</${name}></configuration>`;
+        const isFlagged = (body) => { writePom(`<artifactId>x</artifactId>${body}`); return listed().includes('unknown@unknown required'); };
+        answer({ tree: treeOf('g:a:jar:1:compile') });
+        for (const body of [
+            '<properties><scope>runtime</scope></properties>',
+            `<build>${plugin(config('scope'))}</build>`,
+            `<build><pluginManagement>${plugin(config('includes'))}</pluginManagement></build>`,
+            `<build>${plugin(`<executions><execution><id>default-cli</id>${config('excludes')}</execution></executions>`)}</build>`,
+            `<profiles><profile><build>${plugin(config('excludes'))}</build></profile></profiles>`,
+        ]) assert.equal(isFlagged(body), true, body);
+        for (const body of [
+            '<properties><excludeTransitive>true</excludeTransitive></properties>',
+            `<build>${plugin(config('includeScope'))}</build>`,
+            `<build>${plugin(config('excludes'), 'maven-jar-plugin')}</build>`,
+            `<build>${plugin(`<executions><execution><id>unpack</id>${config('excludes')}</execution></executions>`)}</build>`,
+        ]) assert.equal(isFlagged(body), false, body);
+    });
+
     test('a mvn in the project itself does not run', { skip: process.platform !== 'win32' && 'a shell on Windows looks there first' }, () => {
         const planted = path.join(projDir, 'mvn.cmd');
         fs.writeFileSync(planted, '@echo x> "%~dp0planted.txt"\r\n');
-        answer({ list: lines('g:a:jar:1:compile') });
+        answer({ tree: treeOf('g:a:jar:1:compile') });
         assert.ok(listed().includes('g/a@1 required'));
         assert.equal(fs.existsSync(path.join(projDir, 'planted.txt')), false);
         fs.rmSync(planted);

@@ -497,7 +497,7 @@ On every pull request, SBOMix will:
 | `directory` | `.` | Directory to scan |
 | `aibom-format` | `json` | AI-BOM output format: `json` or `yaml` |
 | `profile` | `""` | `crypto-agent` — adds an Agent Trust Report (MCP tool surface, signing surface, known-bad match); PR comment shows a flag summary |
-| `resolve-maven` | `false` | Run `mvn dependency:list` for the full Maven graph. If one module needs another, run `mvn install` in a step before this one. Runs Maven inside the checkout: leave off when scanning untrusted code, such as fork PRs |
+| `resolve-maven` | `false` | Run `mvn dependency:tree` for the full Maven graph. If one module needs another, run `mvn install` in a step before this one. Runs Maven inside the checkout: leave off when scanning untrusted code, such as fork PRs |
 
 ### Action Outputs
 
@@ -815,7 +815,7 @@ SBOMix is a **lock-file-first** SBOM generator. This makes it fast and determini
 | **Container/image scanning** | Dockerfile static audit + base image CVE lookup via SBOM attestation (no Docker required). Does not walk running container layers or produce a full container SBOM. Use Trivy for full container image analysis. |
 | **Compiled binaries** | SBOMs are generated from lock files, not compiled output or vendored binaries. |
 | **No lock file → no SBOM** | `requirements.txt` produces direct-only output with a warning. Projects without any committed lock file are not supported. |
-| **Java (Maven)** | Declared deps by default. `--resolve-maven` (Action: `resolve-maven: true`) runs `mvn dependency:list` for transitives. That runs Maven inside the scanned project, so only use it on code you trust. It needs `mvn` on the PATH, and `mvn install` first if one module needs another. When Maven can't list a `pom.xml`, the SBOM has its declared deps and the scan is marked incomplete. |
+| **Java (Maven)** | Declared deps by default. `--resolve-maven` (Action: `resolve-maven: true`) runs `mvn dependency:tree` for transitives. That runs Maven inside the scanned project, so only use it on code you trust. It needs `mvn` on the PATH, and `mvn install` first if one module needs another. When Maven can't list a `pom.xml`, the SBOM has its declared deps and the scan is marked incomplete. |
 | **Swift / Dart** | Flat resolved set only. No dependency graph available in the lock file format. |
 | **Gradle** | Requires `--write-locks` to produce `gradle.lockfile`. |
 | **.NET** | Requires `RestorePackagesWithLockFile=true` and a committed `packages.lock.json`. |

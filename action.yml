@@ -48,7 +48,7 @@ inputs:
     required: false
     default: ''
   resolve-maven:
-    description: 'Set to "true" to run mvn dependency:list for the full Maven graph. This runs Maven inside the checked-out project, so leave it off in workflows that scan untrusted code, such as pull requests from forks'
+    description: 'Set to "true" to run mvn dependency:tree for the full Maven graph. This runs Maven inside the checked-out project, so leave it off in workflows that scan untrusted code, such as pull requests from forks'
     required: false
     default: 'false'
   api-url:
