@@ -8,9 +8,12 @@ const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 
 const osv = require('../src/osv');
-const seen = [];
+const seen = [], names = [];
+let answer;   // a test can set its own vulnerabilities
 osv.enrichWithOSV = async (components) => {   // before postIngestAnalysis destructures it
     seen.push(components.map((c) => c.purl));
+    names.push(components.map((c) => c.name));
+    if (answer) return components.forEach((c) => { c.vulnerabilities = answer; });
     for (const c of components) {
         c.vulnerabilities = [
             { id: 'GHSA-aaaa', severity: 'CRITICAL', cvss: '9.8', aliases: ['CVE-2025-0001'] },
@@ -37,4 +40,30 @@ test('a repeated purl is enriched once and each (component, advisory) is upserte
     assert.ok(ins, 'no vulnerability upsert');
     const pairs = ins.params[1].map((compId, i) => `${compId}:${ins.params[2][i]}`);
     assert.deepEqual(pairs, ['comp-1:GHSA-aaaa']);
+});
+
+test('a huge result is stored in parts, critical ones first, up to a limit', async () => {
+    answer = [...Array(1000).keys()].map((i) => ({ id: `GHSA-${i}`, severity: i === 999 ? 'CRITICAL' : 'LOW', cvss: null, aliases: [] }));
+    const comps = [...Array(100).keys()].map((i) => ({ name: `p${i}`, version: '1.0.0', purl: `pkg:npm/p${i}@1.0.0` }));
+    queries.length = 0;
+    const warn = console.warn, warnings = [];
+    console.warn = (m) => warnings.push(m);
+    try {
+        await osvEnrichAsync('org-1', comps, new Map(comps.map((c) => [c.purl, `id-${c.name}`])), 'sbom-1');
+    } finally {
+        console.warn = warn;
+        answer = undefined;
+    }
+    const inserts = queries.filter((q) => /INSERT INTO vulnerabilities/.test(q.sql)).map((q) => q.params);
+    assert.ok(inserts.length > 1 && inserts.every((p) => p[1].length <= 5000), 'more than 5,000 rows in one insert');
+    assert.equal(inserts.reduce((n, p) => n + p[1].length, 0), 50_000);
+    assert.equal(inserts.flatMap((p) => p[4]).filter((s) => s === 'CRITICAL').length, 100, 'a critical one was dropped');
+    assert.match(warnings.join(), /50000 of 100000/);
+    assert.equal(queries.filter((q) => /UPDATE sboms/.test(q.sql)).length, 1);
+});
+
+test('a component with a CycloneDX group is looked up by its full name', async () => {
+    const purl = 'pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1';
+    await osvEnrichAsync('org-1', [{ group: 'org.apache.logging.log4j', name: 'log4j-core', version: '2.14.1', purl }], new Map([[purl, 'c']]), 's');
+    assert.deepEqual(names.at(-1), ['org.apache.logging.log4j/log4j-core']);
 });
