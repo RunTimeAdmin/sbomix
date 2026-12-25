@@ -199,7 +199,7 @@ Syft and Trivy run via Docker in this benchmark, adding ~3–5s of startup overh
 Produces fully-spec-compliant CycloneDX 1.6 and SPDX 2.3 with all CISA 2025 minimum elements: component name, version, supplier, purl, cryptographic hashes, license identifiers, dependency relationships, author, timestamp, and tool metadata.
 
 ### Vulnerability Enrichment
-npm, PyPI, crates.io, Go, Maven, NuGet, RubyGems, Packagist, pub.dev and Swift packages are checked against the [OSV database](https://osv.dev). Severity, CVSS score, and fix version are included in the SBOM output. A package without an exact version (a range, a branch, a git URL) can't be checked; the scan prints how many there were and sets `vulnDataIncomplete` in the `--json` summary.
+npm, PyPI, crates.io, Go, Maven, NuGet, RubyGems, Packagist, pub.dev and Swift packages are checked against the [OSV database](https://osv.dev). Severity, CVSS score, and fix version are included in the SBOM output. A package without an exact version (a range, a branch, a git URL) can't be checked; the scan prints how many it listed and sets `vulnDataIncomplete` in the `--json` summary. Unpinned lines in `requirements.txt` and Maven versions set by a parent POM are left out of the SBOM, so they aren't checked or counted.
 
 ### License Compliance
 ```bash

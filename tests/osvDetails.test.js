@@ -151,12 +151,18 @@ test('a name OSV would refuse is left out of the batch and reported', async () =
 test('without an exact version there is nothing to look up, and the result says so', async () => {
     // OSV answers these with advisories that may not apply.
     const vague = ['', '*', 'unknown', 'latest', 'dev-main', 'dev-2.x', '[1.0,2.0)', '>=2.0', '1.*', '${log4j.version}', '(devel)', 'git+https://github.com/a/b.git#1a2b3c'];
-    const comps = vague.map((v) => pkg('pkg', v));
+    const comps = [...vague.map((v) => pkg('pkg', v)), { ecosystem: 'composer', name: 'drupal/core', version: '8.x-dev' }];
     assert.deepEqual(await enrichWithOSV(comps), { incomplete: true });
     assert.deepEqual([asked, comps.flatMap((c) => c.vulnerabilities)], [[], []]);
-    const exact = ['1.2.5', 'v1.2.5', '31.0-jre', 'r09', '2.0-SNAPSHOT', '6.x-dev', '1!2.0+local', 'v0.0.0-20200622213623-75b288015ac9', 'v2.0.0+incompatible', 7];
+    const exact = ['1.2.5', 'v1.2.5', '31.0-jre', 'r09', '2.0-SNAPSHOT', '1!2.0+local', 'v0.0.0-20200622213623-75b288015ac9', 'v2.0.0+incompatible', 7];
     assert.deepEqual(await enrichWithOSV(exact.map((v) => pkg('pkg', v))), { incomplete: false });
     assert.deepEqual(asked.map((q) => q.version), exact.map(String));
+});
+
+test('a name that is not text does not stop the others', async () => {
+    const comps = [{ ...pkg(), name: 5 }, { ...pkg(), name: undefined }, pkg()];
+    assert.deepEqual(await enrichWithOSV(comps), { incomplete: true });
+    assert.equal(comps[2].vulnerabilities[0].severity, 'CRITICAL');
 });
 
 test('an advisory with only a CVSS v4 score is rated by it', async () => {
