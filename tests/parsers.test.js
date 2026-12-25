@@ -100,6 +100,55 @@ describe('npm aliases', () => {
     });
 });
 
+// npm and yarn install the tarball in `resolved`, whatever the entry calls it.
+describe('npm lock entries are listed by the tarball they install', () => {
+    const fs = require('node:fs');
+    const parse = (file, text, fn) => {
+        const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'sbomix-tarball-'));
+        try {
+            fs.writeFileSync(path.join(dir, file), text);
+            return fn(path.join(dir, file)).map((c) => c.purl);
+        } finally {
+            fs.rmSync(dir, { recursive: true });
+        }
+    };
+    const url  = 'https://registry.npmjs.org/minimist/-/minimist-1.2.5.tgz';
+    const real = 'pkg:npm/minimist@1.2.5';
+
+    test('package-lock.json', () => {
+        const v3 = (pkg) => parse('package-lock.json', JSON.stringify({ lockfileVersion: 3, packages: { 'node_modules/minimist': pkg } }), parsePackageLock);
+        assert.deepEqual(v3({ name: 'harmless-x', version: '1.2.5', resolved: url }), [real]);
+        assert.deepEqual(v3({ version: '9.9.9', resolved: url }), [real]);
+        assert.deepEqual(v3({ resolved: url }), [real]);
+        assert.deepEqual(v3({ version: '1.2.5', resolved: 'git+ssh://git@github.com/a/b.git#abc' }), [real]);
+        for (const [scoped, want] of [
+            ['https://registry.npmjs.org/@s/p/-/p-2.0.0-rc.1.tgz', 'pkg:npm/%40s%2Fp@2.0.0-rc.1'],
+            ['https://npm.example.com/api/npm/all/@s%2fp/-/p-2.0.0.tgz?x=1', 'pkg:npm/%40s%2Fp@2.0.0'],
+            ['https://gitlab.example.com/packages/npm/@s/p/-/@s/p-2.0.0.tgz', 'pkg:npm/%40s%2Fp@2.0.0'],
+        ]) assert.deepEqual(v3({ version: '1.0.0', resolved: scoped }), [want]);
+        assert.deepEqual(parse('package-lock.json', JSON.stringify({ lockfileVersion: 1, dependencies: { x: { version: '9.9.9', resolved: url } } }), parsePackageLock), [real]);
+    });
+
+    test('yarn.lock v1', () => {
+        const v1 = (header, resolved = '') => parse('yarn.lock', `# yarn lockfile v1\n\n${header}:\n  version "1.2.5"\n${resolved}`, parseYarnLock);
+        assert.deepEqual(v1('"minimist@npm:1.2.5", minimist@1.2.5'), [real]);
+        assert.deepEqual(v1('harmless-x@1.2.5', `  resolved "${url}#abc"\n`), [real]);
+    });
+});
+
+test('a gem locked for several platforms is listed once, by its version', () => {
+    const fs   = require('node:fs');
+    const dir  = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'sbomix-gem-'));
+    const file = path.join(dir, 'Gemfile.lock');
+    try {
+        fs.writeFileSync(file, 'GEM\n  specs:\n    nokogiri (1.16.5-arm64-darwin)\n      racc (~> 1.4)\n    nokogiri (1.16.5-x86_64-linux)\n      racc (~> 1.4)\n    racc (1.6.0)\n');
+        assert.deepEqual(require('../src/parsers/ruby').parseGemfileLock(file).map((c) => [c.purl, c.dependsOn]),
+            [['pkg:gem/nokogiri@1.16.5', ['pkg:gem/racc@1.6.0']], ['pkg:gem/racc@1.6.0', []]]);
+    } finally {
+        fs.rmSync(dir, { recursive: true });
+    }
+});
+
 describe('cargo parser', () => {
     test('parses Cargo.lock and returns all packages', () => {
         const comps = parseCargoLock(path.join(FIXTURES, 'Cargo.lock'));
