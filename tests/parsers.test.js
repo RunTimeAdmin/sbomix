@@ -80,7 +80,7 @@ describe('npm aliases', () => {
             'node_modules/local-app': { resolved: 'packages/app', link: true },
             'node_modules/app': { version: '1.0.0', dependencies: { colors: 'npm:chalk@^5' } },
             'node_modules/colors': { name: 'chalk', version: '5.6.1' },
-        } }), parsePackageLock), [['pkg:npm/packages/app@1.0.0', []], [app, [chalk]], [chalk, []]]);
+        } }), parsePackageLock), [['pkg:npm/local-app@1.0.0', []], [app, [chalk]], [chalk, []]]);
     });
 
     test('package-lock.json v1', () => {

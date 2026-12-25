@@ -128,6 +128,24 @@ test('an entry with two names has the scope of the entry', async () => {
     assert.deepEqual(await scopes(), { 'y@1.0.0': 'excluded', 'x@1.0.0': 'excluded' });
 });
 
+test("an npm project's own packages are not looked up as public ones of the same name", async () => {
+    const own = { 'packages/log': { name: 'log4j-core', version: '1.0.0' }, 'node_modules/log4j-core': { link: true, resolved: 'packages/log' } };
+    write('package-lock.json', { lockfileVersion: 3, packages: { '': {}, ...own } });
+    const asked = [];
+    const { fetch } = global;
+    global.fetch = (url, opts) => { asked.push(`${url} ${opts?.body || ''}`); return fetch(url, opts); };
+    const both = () => generateFromDirectory(dir, { docker: false, aibom: false });
+    let { stats, cyclonedx } = await both();
+    assert.deepEqual([stats.totalComponents, stats.vulnerabilities, stats.vulnDataIncomplete, asked.length], [1, 0, false, 0]);
+    assert.deepEqual(cyclonedx.components[0].properties, [{ name: 'sbomix:localPath', value: 'packages/log' }]);
+
+    // Another module installs the public one.
+    write('other/package-lock.json', { lockfileVersion: 3, packages: { 'node_modules/log4j-core': { version: '1.0.0' } } });
+    ({ stats, cyclonedx } = await both());
+    assert.deepEqual([stats.totalComponents, stats.vulnerabilities], [1, 1]);
+    assert.equal(cyclonedx.components[0].properties, undefined);
+});
+
 test('a pnpm workspace: what one part ships is not excluded', async () => {
     const entry = '{resolution: {integrity: sha512-AA==}}';
     write('pnpm-lock.yaml', `lockfileVersion: '9.0'

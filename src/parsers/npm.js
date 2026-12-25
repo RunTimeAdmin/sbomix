@@ -14,6 +14,7 @@
  */
 
 const fs = require('fs');
+const { posix } = require('path');
 const yaml = require('yaml');
 const { createComponent, makePurl, UNKNOWN, EXACT } = require('../component');
 
@@ -35,19 +36,29 @@ function parseV3(data) {
     const byPath  = new Map();
     const folders = new Map([['', newFolder()]]);   // "node_modules/a/" -> what linkPackages needs
     const others  = [];
+    const links   = [];
     const folderAt = (dir) => folders.get(dir) || folders.set(dir, newFolder()).get(dir);
+    const install  = (path, comp) => {
+        const at = path.lastIndexOf('node_modules/');
+        if (at === 0 || path[at - 1] === '/') folderAt(path.slice(0, at)).packages.push([path.slice(at + 'node_modules/'.length), comp]);
+    };
 
     for (const [path, pkg] of Object.entries(packages)) {
-        if (path === '' || (pkg.link && !pkg.version)) continue;   // a link to a workspace has no version
+        if (path === '') continue;
+        if (pkg.link && !pkg.version) {   // to a package of the project's own
+            links.push([path, pkg.resolved]);
+            continue;
+        }
         // Extract canonical name: last segment after "node_modules/"
         const parts = path.split('node_modules/').filter(Boolean);
         const folder = parts[parts.length - 1].replace(/\/$/, '');
-        const isInstalled = path.includes('node_modules/');   // and not one of the project's own
+        const isInstalled = /node_modules[\\/]/.test(path);   // and not one of the project's own. npm on Windows takes a "\" too
+        const isOwn = !isInstalled && !pkg.resolved;
         // An installed package has its own `name` here when it is an alias.
         const alias = isInstalled && pkg.name && pkg.name !== folder ? pkg.name : undefined;
         const isOdd = isInstalled && ![folder, alias ?? folder].every((n) => typeof n === 'string' && PACKAGE_NAME.test(n));
         const [{ name, version }, other] = installed({
-            name: folder,
+            name: isOwn ? ownName(path, pkg.name) : folder,
             alias: isOdd ? undefined : alias,
             version: isOdd ? UNKNOWN : pkg.version,
             resolved: pkg.resolved,
@@ -67,13 +78,15 @@ function parseV3(data) {
             licenses: normLicense(pkg.license),
             description: pkg.description || '',
             homepage: pkg.homepage || '',
+            localPath: isOwn ? path : undefined,
         });
         byPath.set(path, comp);
         const requires = { ...(pkg.dependencies || {}), ...(pkg.optionalDependencies || {}) };
         Object.assign(folderAt(`${path}/`), { comp, requires });
-        const at = path.lastIndexOf('node_modules/');
-        if (at === 0 || path[at - 1] === '/') folderAt(path.slice(0, at)).packages.push([path.slice(at + 'node_modules/'.length), comp]);
+        install(path, comp);
     }
+    // One that leads to nothing listed still hides the package of that name further up.
+    for (const [path, target] of links) install(path, byPath.get(target) || null);
 
     // Sorted, a folder comes right before everything inside it.
     const above = [];
@@ -85,6 +98,13 @@ function parseV3(data) {
     linkPackages(folders.get(''));
 
     return [...byPath.values(), ...others];
+}
+
+// npm leaves the name out when the folder has the same.
+function ownName(path, name) {
+    if (typeof name === 'string' && PACKAGE_NAME.test(name)) return name;
+    const scope = posix.basename(posix.dirname(path));
+    return (scope.startsWith('@') ? `${scope}/` : '') + posix.basename(path);
 }
 
 // `packages` are the [name, component] pairs in its node_modules, `inside` the folders below it.

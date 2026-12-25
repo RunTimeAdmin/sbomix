@@ -59,13 +59,49 @@ test('workspaces have their own node_modules folder', () => {
         'node_modules/c': pkg('1.0.0', 'b'),
         'node_modules/app': { link: true, resolved: 'packages/app' },
     }), {
-        'packages/app@0.1.0': ['b@2.0.0', 'c@1.0.0'],
+        'app@0.1.0': ['b@2.0.0', 'c@1.0.0'],
         'b@2.0.0': ['c@1.0.0'],
         'd@2.0.0': ['b@2.0.0'],
-        'packages/app/plugins/p@0.2.0': ['b@2.0.0'],
+        'p@0.2.0': ['b@2.0.0'],
         'b@1.0.0': [],
         'c@1.0.0': ['b@1.0.0'],
     });
+});
+
+// As npm 10 writes them: `name` only where it isn't the folder's, `resolved` as it is on disk.
+test("the project's own packages have their real names, and are linked to each other", () => {
+    const link = (resolved) => ({ link: true, resolved });
+    assert.deepEqual(v3({
+        '../outside': { name: 'outside-pkg', version: '6.0.0' },
+        'apps/noversion': { dependencies: { utils: '*' } },
+        'node_modules/@acme/app': link('packages/app'),
+        'node_modules/@own/x': link('packages/@own/x'),
+        'node_modules/noversion': link('apps/noversion'),
+        'node_modules/odd-folder': link('packages/a#b c%20\u00fc'),
+        'node_modules/out': link('../outside'),
+        'node_modules/utils': link('packages/utils'),
+        'node_modules/x': pkg('1.0.0', '@own/x'),
+        'packages/@own/x': { version: '0.0.1' },
+        'packages/a#b c%20\u00fc': { name: 'odd-folder', ...pkg('1.1.0', 'utils', 'out') },
+        'packages/app': { name: '@acme/app', ...pkg('1.0.0', '@own/x', 'noversion', 'utils', 'x', 'gone') },
+        // It has links of its own in front of those at the top, also when they lead to nothing.
+        'packages/app/node_modules/utils': link('vendor/utils'),
+        'packages/app/node_modules/x': link('apps/noversion'),
+        'packages/app/node_modules/gone': link('no/such/folder'),
+        'packages/utils': pkg('2.0.0'),
+        'vendor/utils': { name: 'utils', version: '3.0.0' },
+    }), {
+        'outside-pkg@6.0.0': [],
+        'x@1.0.0': ['@own/x@0.0.1'],
+        '@own/x@0.0.1': [],
+        'odd-folder@1.1.0': ['utils@2.0.0', 'outside-pkg@6.0.0'],
+        '@acme/app@1.0.0': ['@own/x@0.0.1', 'utils@3.0.0'],
+        'utils@2.0.0': [],
+        'utils@3.0.0': [],
+    });
+    for (const name of ['a b', '', 1, null, {}, '../x']) {
+        assert.deepEqual(v3({ 'packages/app/': { name, version: '1.0.0' } }), { 'app@1.0.0': [] }, JSON.stringify(name));
+    }
 });
 
 test('an alias is linked by its real name', () => {
@@ -98,7 +134,7 @@ test('odd paths and deep folders are read, and take no time', () => {
     const deps = Array.from({ length: 2000 }, (_, i) => `d${i}`);
     const requires = Object.fromEntries(deps.map((name) => [name, '*']));
     const start = Date.now();
-    assert.deepEqual(v3({ '/x': pkg('1.0.0', 'd1'), 'node_modules/d1': pkg('1.0.0') })['/x@1.0.0'], ['d1@1.0.0']);
+    assert.deepEqual(v3({ '/x': pkg('1.0.0', 'd1'), 'node_modules/d1': pkg('1.0.0') })['x@1.0.0'], ['d1@1.0.0']);
     for (const part of ['x/', '/', 'node_modules/x/']) {
         v3({ [`${part.repeat(100_000)}node_modules/a`]: pkg('1.0.0', ...deps), 'node_modules/d1': pkg('1.0.0') });
     }

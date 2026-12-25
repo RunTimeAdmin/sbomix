@@ -126,6 +126,7 @@ function cdxComponent(comp) {
 
     if (comp.description) c.description = comp.description;
     if (comp.homepage)    c.externalReferences = [{ type: 'website', url: comp.homepage }];
+    if (comp.properties)  c.properties = comp.properties;
 
     if (comp.licenses && comp.licenses.length > 0) {
         c.licenses = comp.licenses.map((l) => ({ license: { id: l } }));
