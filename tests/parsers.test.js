@@ -126,6 +126,12 @@ describe('npm lock entries are listed by the tarball they install', () => {
         assert.deepEqual(v3({ version: '1.2.5', resolved: 'https://registry.npmjs.org/ms/-/ms-2.1.3.tgz' }), ['pkg:npm/ms@2.1.3', real]);
         assert.deepEqual(v3({ resolved: url }), [real]);
         assert.deepEqual(v3({ version: '1.2.5', link: true }), [real]);
+        // one odd field must not cost us the whole file
+        for (const odd of [1, true, {}, [], ['minimist'], { toString: 1 }, ' ', 'a b']) {
+            assert.deepEqual(v3({ name: odd, version: '1.2.5' }), ['pkg:npm/minimist@unknown'], JSON.stringify(odd));
+            assert.deepEqual(v3({ name: odd, version: '1.2.5', resolved: url }), [real, 'pkg:npm/minimist@unknown'], JSON.stringify(odd));
+            if (typeof odd !== 'string') assert.deepEqual(v3({ version: '1.2.5', resolved: odd }), ['pkg:npm/minimist@unknown'], JSON.stringify(odd));
+        }
         assert.deepEqual(v3({ name: 'harmless-x', resolved: url }), [real, 'pkg:npm/harmless-x@unknown']);
         assert.deepEqual(v3({ version: '1.2.5', resolved: 'git+ssh://git@github.com/a/b.git#abc' }), [real]);
         for (const [scoped, want] of [
@@ -163,6 +169,10 @@ describe('npm lock entries are listed by the tarball they install', () => {
         const v1 = (header, resolved = '') => parse('yarn.lock', `# yarn lockfile v1\n\n${header}:\n  version "1.2.5"\n${resolved}`, parseYarnLock);
         assert.deepEqual(v1('"minimist@npm:1.2.5", minimist@1.2.5'), [real]);
         const named = 'pkg:npm/harmless-x@1.2.5';
+        // as yarn writes it for "harmless-x": "https://...": the link names the package, not the folder
+        assert.deepEqual(v1(`"harmless-x@${url}"`, `  resolved "${url}#abc"\n`), [real]);
+        assert.deepEqual(v1(`"harmless-x@${url}"`, `  version "2.0.0"\n  resolved "${url}#abc"\n`), [real, 'pkg:npm/harmless-x@unknown']);
+        assert.deepEqual(v1('"x-cjs@npm:minimist@^1.2.0", minimist@^1.2.0', `  name x-cjs\n  resolved "${url}#abc"\n`), [real], 'yarn adds a name to some');
         assert.deepEqual(v1('minimist@1.2.5, harmless-x@^1.0.0, minimist@^1.2.0', `  resolved "${url}#abc"\n`), [real, named]);
         assert.deepEqual(v1('harmless-x@1.2.5', `  resolved "${url}#abc"\n`), [real, named]);
         const other = 'https://registry.yarnpkg.com/harmless-x/-/harmless-x-1.0.0.tgz#abc';
@@ -279,6 +289,10 @@ describe('npm lock entries are listed by the tarball they install', () => {
         assert.deepEqual(v6('file:packages/x(@s/p@2.0.0(y@1.0.0))', '    name: x\n    version: 1.0.0\n'), ['pkg:npm/x@1.0.0']);
         assert.deepEqual(v6('@codeload.github.com/a/b/tar.gz/0123abc', '    name: b\n    version: 1.0.0\n'), ['pkg:npm/b@1.0.0']);
         assert.deepEqual(v6('/ @s/p@7.23.0', "    name: ' '\n"), ['pkg:npm/unknown@unknown']);
+        const git = '    name: minimist\n    version: 1.2.5\n';
+        assert.deepEqual(v6('github.com/a/b/abc', `${git}    dependencies: {a: 1, b: {toString: 1}}\n`), [real]);
+        const odd = `lockfileVersion: '6.0'\npackages:\n  a/b/abc:\n${git}    resolution: {integrity: 1}\n  a/b/def:\n`;
+        assert.deepEqual(parse('pnpm-lock.yaml', odd, parsePnpmLock), [real]);
         // and one odd entry must not cost us the rest of the file
         assert.deepEqual(v6('file:x:', '    name: 1\n'), ['pkg:npm/1@unknown']);
         assert.deepEqual(v6('file:x:', '    name: {toString: 1}\n    version: {toString: 1}\n'), ['pkg:npm/unknown@unknown']);
@@ -288,19 +302,23 @@ describe('npm lock entries are listed by the tarball they install', () => {
         const { generateFromDirectory } = require('../src/pipeline');
         const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'sbomix-broken-'));
         const warn = console.warn, seen = [];
+        let on, off;
         console.warn = (m) => seen.push(m);
         try {
             fs.writeFileSync(path.join(dir, 'pubspec.lock'), 'packages:\n  lib:\n    url: "https://SECRET@example.com\n  : : [\n');
             fs.writeFileSync(path.join(dir, 'poetry.lock'), '[[package]]\nname = "a"\nurl = "https://SECRET@example.com\n');
             fs.writeFileSync(path.join(dir, 'package-lock.json'), '{"a":SECRET}');
             fs.writeFileSync(path.join(dir, 'pom.xml'), '<project><modelVersion>4.0.0</modelVersion><groupId>g</groupId><artifactId>a</artifactId><version>1</version><repositories><repository><id>r</id><url>https://user:SECRET@example.com/m2<');
-            await generateFromDirectory(dir, { vulns: false, licenses: false, docker: false, aibom: false });
+            on  = await generateFromDirectory(dir, { licenses: false, docker: false, aibom: false });
+            off = await generateFromDirectory(dir, { vulns: false, licenses: false, docker: false, aibom: false });
         } finally {
             console.warn = warn;
             fs.rmSync(dir, { recursive: true });
         }
-        assert.equal(seen.filter((m) => m.includes('Skipped')).length, 4, seen.join('\n'));
+        assert.equal(seen.filter((m) => m.includes('Skipped')).length, 2 * 4, seen.join('\n'));
         assert.doesNotMatch(seen.join('\n'), /SECRET/);
+        assert.equal(on.stats.vulnDataIncomplete, true, 'what is in them was not checked');
+        assert.equal(off.stats.vulnDataIncomplete, false, 'nothing was meant to be checked');
     });
 
     test('a Composer branch keeps its name', () => {

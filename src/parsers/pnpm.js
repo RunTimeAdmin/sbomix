@@ -103,7 +103,8 @@ function parsePnpmV6(data) {
     const purlMap    = {};   // "/name@version" → purl
 
     // First pass: build all components
-    for (const [key, pkg] of Object.entries(packages)) {
+    for (const [key, value] of Object.entries(packages)) {
+        const pkg = value || {};
         // Strip leading "/" from key
         const stripped = key.startsWith('/') ? key.slice(1) : key;
         const { name, version } = pkg.name ? splitNamed(stripped, pkg) : splitKey(stripped);
@@ -121,7 +122,7 @@ function parsePnpmV6(data) {
 
         // Store raw dep refs for resolution in second pass
         if (pkg.dependencies) {
-            comp._depRefs = Object.entries(pkg.dependencies).map(
+            comp._depRefs = Object.entries(pkg.dependencies).filter(([, v]) => typeof v === 'string').map(
                 ([n, v]) => (v.startsWith('/') ? v : `/${n}@${v}`)
             );
         }

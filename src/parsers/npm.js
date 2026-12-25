@@ -27,6 +27,8 @@ function parsePackageLock(filePath) {
     return parseV1(data);
 }
 
+const PACKAGE_NAME = /^(?:@[\w.~-]+\/)?[\w.~!*'()-]+$/;
+
 // v3 (and v2 which also has packages)
 function parseV3(data) {
     const packages = data.packages || {};
@@ -40,8 +42,14 @@ function parseV3(data) {
         const parts = path.split('node_modules/').filter(Boolean);
         const folder = parts[parts.length - 1].replace(/\/$/, '');
         // An installed package has its own `name` here when it is an alias.
-        const alias = path.includes('node_modules/') && pkg.name !== folder ? pkg.name : undefined;
-        const [{ name, version }, other] = installed({ name: folder, alias, version: pkg.version, resolved: pkg.resolved });
+        const alias = path.includes('node_modules/') && pkg.name && pkg.name !== folder ? pkg.name : undefined;
+        const isOdd = alias && !(typeof alias === 'string' && PACKAGE_NAME.test(alias));
+        const [{ name, version }, other] = installed({
+            name: folder,
+            alias: isOdd ? undefined : alias,
+            version: isOdd ? UNKNOWN : pkg.version,
+            resolved: pkg.resolved,
+        });
         if (!version) continue;
 
         if (byPath.has(path)) continue; // dedupe hoisted copies
@@ -179,7 +187,7 @@ function parseYarnBerry(raw) {
 // escape, a comment, a blank line) counts as not checked.
 const YARN_WORD  = String.raw`(?:"[^"\\\p{Cc}]*"|(?!true|false)[a-zA-Z/.-][^\s":\\,]*)`;
 const YARN_ENTRY = new RegExp(`^${YARN_WORD}(?:, ${YARN_WORD})*:`
-    + `(?:\n {2}(?:version|resolved|integrity|uid|registry) ${YARN_WORD})+`
+    + `(?:\n {2}(?:name|version|resolved|integrity|uid|registry) ${YARN_WORD})+`
     + `(?:\n {2}(?:dependencies|optionalDependencies):(?:\n {4}${YARN_WORD} ${YARN_WORD})+)*$`, 'u');
 
 function parseYarnV1(raw) {
@@ -220,8 +228,10 @@ function parseYarnV1(raw) {
             if (isPlain && resolved) pkgs = installed({ name, version, resolved });
             else if (isPlain && EXACT.test(range)) pkgs[0].version = range;
             else if (isPlain && /^(?:file|link):/.test(range)) pkgs[0].version = version;
+            // In "name@https://..." the name is only the folder's: the link has the package's.
+            if (pkgs[1] && /^https?:/.test(range)) pkgs = pkgs[0].version === version ? [pkgs[0]] : [pkgs[0], { name, version: UNKNOWN }];
             return pkgs.map((pkg, k) => ({
-                ...(/^(?:@[\w.~-]+\/)?[\w.~!*'()-]+$/.test(pkg.name) ? pkg : { name: UNKNOWN, version: UNKNOWN }),
+                ...(PACKAGE_NAME.test(pkg.name) ? pkg : { name: UNKNOWN, version: UNKNOWN }),
                 integrity: k ? '' : integrity,
                 requires: i || k ? {} : requires,
                 _names: k ? [] : [pattern],
@@ -288,6 +298,7 @@ function installed({ name, alias, version, resolved }) {
 // If we can't read a name and version from the link, the version is unknown: the package
 // then counts as not checked, and isn't looked up under a name that may be wrong.
 function fromLink(resolved, name, entry) {
+    if (typeof resolved !== 'string') return { name, version: UNKNOWN };
     let url;
     try {
         url = new URL(resolved);

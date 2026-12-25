@@ -57,7 +57,7 @@ function makePurl(ecosystem, rawName, rawVersion) {
 }
 
 function parseIntegritySRI(integrity) {
-    if (!integrity) return [];
+    if (typeof integrity !== 'string') return [];
     // SRI format: "sha512-<base64> sha256-<base64>" (space-separated)
     return integrity.split(/\s+/).flatMap((tok) => {
         const m = tok.match(/^(sha\d+)-(.+)$/i);
