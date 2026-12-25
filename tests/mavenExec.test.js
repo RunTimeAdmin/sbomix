@@ -153,6 +153,12 @@ describe('maven: --resolve-maven', () => {
         assert.deepEqual(listed(), ['g/a@2 required', 'g/a@1 required']);
     });
 
+    test('a tree written below the list (appendOutput)', () => {
+        writePom('<artifactId>x</artifactId>');
+        answer({ tree: `\nThe following files have been resolved:\n   g:a:jar:1:compile\n\n${treeOf('g:a:jar:1:compile', 'g:b:jar:2:compile')}`.replaceAll('\n', os.EOL) });
+        assert.deepEqual(listed(), ['g/a@1 required', 'g/b@2 required']);
+    });
+
     test('without a tree from Maven, the scan is not complete', async () => {
         const scan = async () => (await generateFromDirectory(projDir, { ...NO_NETWORK, resolveMaven: true })).cyclonedx;
         const names = (cdx) => cdx.components.map((c) => c.name).sort();
@@ -188,6 +194,10 @@ describe('maven: --resolve-maven', () => {
             `<profiles><profile><build>${plugin(config('excludes'))}</build></profile></profiles>`,
         ]) assert.equal(isFlagged(body), true, body);
         for (const body of [
+            '<properties/>',
+            '<properties><!-- none --></properties>',
+            '<profiles><profile><properties></properties></profile></profiles>',
+            `<build>${plugin('<configuration/>')}</build>`,
             '<properties><excludeTransitive>true</excludeTransitive></properties>',
             `<build>${plugin(config('includeScope'))}</build>`,
             `<build>${plugin(config('excludes'), 'maven-jar-plugin')}</build>`,
