@@ -125,12 +125,13 @@ function walkV1(deps, out) {
 
 function parseYarnLock(filePath) {
     const raw = fs.readFileSync(filePath, 'utf8');
-    // Yarn Berry (v2+) lockfiles are YAML and carry a __metadata block.
-    if (/(?:^|\n)__metadata:/.test(raw)) {
+    // Yarn Berry (v2+) lockfiles are YAML and start with a __metadata block.
+    const first = raw.replace(/^\ufeff/, '').split('\n').find((l) => l.trim() && !l.startsWith('#'));
+    if (first?.startsWith('__metadata:')) {
         try {
             return parseYarnBerry(raw);
         } catch {
-            // Not YAML. Yarn 1 may still read it, up to that line.
+            // Not YAML: its entries are listed as not checked below.
         }
     }
     return parseYarnV1(raw);
@@ -205,6 +206,7 @@ function parseYarnV1(raw) {
 
         const version = field('version') || UNKNOWN;
         const resolved = field('resolved');
+        const integrity = field('integrity');
         // Without `resolved`, yarn looks up each name@range in the header again.
         return (resolved ? names.slice(0, 1) : names).map((pattern, i) => {
             // "alias@npm:name@range" for an alias
@@ -214,7 +216,7 @@ function parseYarnV1(raw) {
             else if (isPlain && EXACT.test(range)) pkg.version = range;
             else if (isPlain && /^(?:file|link):/.test(range)) pkg.version = version;
             if (!/^(?:@[\w.~-]+\/)?[\w.~!*'()-]+$/.test(pkg.name)) pkg = { name: UNKNOWN, version: UNKNOWN };
-            return { ...pkg, integrity: field('integrity'), requires: i ? {} : requires, _names: resolved ? names : [pattern] };
+            return { ...pkg, integrity, requires: i ? {} : requires, _names: resolved ? names : [pattern] };
         });
     });
 

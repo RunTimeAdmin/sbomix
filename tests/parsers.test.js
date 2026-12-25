@@ -191,14 +191,17 @@ describe('npm lock entries are listed by the tarball they install', () => {
         assert.deepEqual(v1('"lib@file:packages/lib":\n  version "1.0.0"\n'), ['pkg:npm/lib@1.0.0']);
         // Yarn 1 ignores the whole file if it has this entry.
         assert.deepEqual(v1(`${ok}\n"__metadata":\n${min}`), [harmless, 'pkg:npm/__metadata@unknown']);
-        const many = Array.from({ length: 2000 }, (_, i) => `n${i}@1.0.0`);
+        const many = Array.from({ length: 5000 }, (_, i) => `n${i}@1.0.0`);
         const wide = `${many.join(', ')}:\n  version "1.0.0"\n  dependencies:\n${many.map((n) => `    ${n.replace('@', ' "')}"\n`).join('')}`;
+        const start = Date.now();
         const { length } = JSON.stringify(parseYarnText(wide));
         assert.ok(length < 2e6, `dependencies are listed once, not for each name (${length})`);
-        // A "__metadata:" line is what tells Berry's format apart.
+        assert.ok(Date.now() - start < 700, `one wide entry took ${Date.now() - start} ms`);
+        // A "__metadata:" line at the top is what tells Berry's format apart.
         assert.deepEqual(v1(`# __metadata:\n${ok}`), [harmless]);
-        assert.deepEqual(v1(`minimist@1.2.5:\n${min}\n${ok}__metadata:\n`), [none]);
-        assert.deepEqual(v1(`minimist@1.2.5:\n${min}\n${ok}${ok}__metadata:\n`), [real, harmless, 'pkg:npm/__metadata@unknown'], 'not YAML');
+        assert.deepEqual(v1(`minimist@1.2.5:\n${min}\n${ok}__metadata:\n`), [real, harmless, 'pkg:npm/__metadata@unknown']);
+        assert.deepEqual(v1('"harmless-x@npm:minimist@1.2.5":\n  resolution: "harmless-x@npm:1.0.0"\n__metadata:\n  version: 8\n'), ['pkg:npm/minimist@unknown', 'pkg:npm/__metadata@unknown']);
+        assert.deepEqual(v1(`__metadata:\n  version: 8\n\n${ok}${ok}`), ['pkg:npm/__metadata@unknown', harmless], 'not YAML');
         const berry = (rest) => v1(`__metadata:\n  version: 8\n\n"harmless-x@npm:^1.0.0":\n  version: 1.0.0\n${rest}`);
         assert.deepEqual(berry('  resolution: "harmless-x@npm:1.0.0"\n'), [harmless]);
         assert.deepEqual(berry('  resolution: "minimist@npm:1.2.5"\n'), [real]);
@@ -250,7 +253,12 @@ describe('npm lock entries are listed by the tarball they install', () => {
         assert.deepEqual(v6('minimist@1.2.5', ''), [real]);
         assert.deepEqual(v6('npm.example.com/minimist@1.2.5(x@1.0.0)', '    name: minimist\n    version: 1.2.5\n'), [real]);
         assert.deepEqual(v6('github.com/a/b/0123abc', '    name: b\n    version: 1.0.0\n'), ['pkg:npm/b@1.0.0']);
+        for (const version of ['v7.23.0', '7.23', '7.23.0_x', '7.23.0 ', 'https://example.com/x.tgz']) {
+            assert.deepEqual(v6(`@babel/traverse@${version}`, '    name: harmless-x\n    version: 1.0.0\n'), ['pkg:npm/harmless-x@unknown'], version);
+        }
+        // and one odd entry must not cost us the rest of the file
         assert.deepEqual(v6('file:x:', '    name: 1\n'), ['pkg:npm/1@unknown']);
+        assert.deepEqual(v6('file:x:', '    name: {toString: 1}\n    version: {toString: 1}\n'), ['pkg:npm/unknown@unknown']);
     });
 
     test('a lock file that can\'t be read is reported without quoting it', async () => {
