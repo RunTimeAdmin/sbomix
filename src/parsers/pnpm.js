@@ -15,8 +15,10 @@ function parsePnpmLock(filePath) {
     const docs = yaml.parseAllDocuments(text, { logLevel: 'error' });
     const components = docs.map((d) => d.toJS()).filter((d) => d && typeof d === 'object').flatMap(parseDocument);
     // With an error in the YAML (merge conflict markers, say) packages can be missing. pnpm's
-    // own YAML reader can also take a file it didn't write for something else than ours does.
-    if (docs.some((d) => d.errors.length || !isPlain(d)) || /\r(?!\n)/.test(text)) components.push(unreadPart('npm'));
+    // own YAML reader can also take a file it didn't write for something else than ours does,
+    // and it merges the halves of a conflict itself.
+    if (docs.some((d) => d.errors.length || !isPlain(d)) || /\r(?!\n)/.test(text)
+        || ['<<<<<<<', '=======', '>>>>>>>'].every((mark) => text.includes(mark))) components.push(unreadPart('npm'));
     return components;
 }
 
