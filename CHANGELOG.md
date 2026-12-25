@@ -6,7 +6,7 @@ Changes to the sbomix CLI, the GitHub Action and the self-hosted API.
 
 ### Fixed
 
-- The quality score is lower for projects with a `requirements.txt`. It isn't a lock file, so it was meant to cost up to 25 points and never did. In a project with several files, it costs its share of the 25.
+- The quality score is lower for projects with a `requirements.txt` or a `pom.xml`. They aren't lock files and name only direct dependencies, but got the 25 points for lock files. In a project with several files, each one costs its share of the 25. A `pom.xml` keeps its points when `--resolve-maven` gets the whole dependency tree.
 
 ## 2.3.1 (2026-12-25)
 
