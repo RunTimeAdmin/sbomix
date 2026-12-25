@@ -37,7 +37,8 @@ function parseV3(data) {
         if (path === '' || !pkg.version) continue;
         // Extract canonical name: last segment after "node_modules/"
         const parts = path.split('node_modules/').filter(Boolean);
-        const name = parts[parts.length - 1].replace(/\/$/, '');
+        // An installed package has its own `name` here when it is an alias.
+        const name = (path.includes('node_modules/') && pkg.name) || parts[parts.length - 1].replace(/\/$/, '');
         const version = pkg.version;
 
         if (byPath.has(path)) continue; // dedupe hoisted copies
@@ -103,13 +104,15 @@ function walkV1(deps, out) {
         out.push(...childComps);
 
         const comp = createComponent({
-            name,
-            version: pkg.version,
+            ...unalias(name, pkg.version),
             ecosystem: 'npm',
             scope: pkg.dev ? 'dev' : (pkg.optional ? 'optional' : 'required'),
             integrity: pkg.integrity || '',
             licenses: normLicense(pkg.license),
-            dependsOn: Object.keys(requires).map((r) => makePurl('npm', r, requires[r])),
+            dependsOn: Object.keys(requires).map((r) => {
+                const dep = unalias(r, requires[r]);
+                return makePurl('npm', dep.name, dep.version);
+            }),
         });
         out.push(comp);
     }
@@ -184,19 +187,19 @@ function parseYarnV1(raw) {
             }
         }
 
-        // Extract canonical package name from first header entry
-        const firstName = names[0];
+        // Extract canonical package name from first header entry ("alias@npm:name@range" for an alias)
+        const firstName = names[0].replace(/^@?[^@]+@npm:/, '');
         const atIdx = firstName.lastIndexOf('@');
         const name = atIdx > 0 ? firstName.slice(0, atIdx) : firstName;
 
         return { name, version, integrity, requires, _names: names };
     }).filter(Boolean);
 
-    // Build name->version lookup (for resolving requires)
-    const nameVersionMap = new Map();
+    // Build name@range -> package lookup (for resolving requires)
+    const byRange = new Map();
     for (const p of parsed) {
         for (const n of p._names) {
-            nameVersionMap.set(n, p.version);
+            byRange.set(n, p);
         }
     }
 
@@ -206,8 +209,8 @@ function parseYarnV1(raw) {
         if (nameToComp.has(key)) continue;
 
         const dependsOn = Object.entries(p.requires).map(([depName, depRange]) => {
-            const resolvedV = nameVersionMap.get(`${depName}@${depRange}`) || depRange;
-            return makePurl('npm', depName, resolvedV);
+            const dep = byRange.get(`${depName}@${depRange}`) || unalias(depName, depRange);
+            return makePurl('npm', dep.name, dep.version);
         });
 
         const comp = createComponent({
@@ -224,6 +227,12 @@ function parseYarnV1(raw) {
 }
 
 // ── helpers ───────────────────────────────────────────────────────────────────
+
+// "colors": "npm:chalk@5.6.1" installs chalk under the name colors.
+function unalias(name, version) {
+    const m = /^npm:(@?[^@]+)(?:@(.*))?$/.exec(version);
+    return m ? { name: m[1], version: m[2] || '*' } : { name, version };
+}
 
 function normLicense(raw) {
     if (!raw) return [];
