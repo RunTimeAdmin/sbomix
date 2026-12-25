@@ -51,7 +51,7 @@ function parsePoetryLock(filePath) {
 }
 
 // A folder of the project itself, like "." or "../lib[dev]", and not an archive in one.
-const isOwnFolder = (target) => /^(?:file:)?\.{1,2}(?:$|[\\/[])/.test(target) && !/\.(?:whl|zip|tar|tgz)\b/i.test(target);
+const isOwnFolder = (target) => /^(?:file:)?\.{1,2}(?:$|[\\/[])/.test(target) && !/\.(?:whl|zip|tar|t[gbxl]z)\b/i.test(target);
 
 // ── Pipfile.lock ──────────────────────────────────────────────────────────────
 
@@ -94,10 +94,13 @@ function parseRequirementsTxt(filePath) {
 
     const raw = fs.readFileSync(filePath, 'utf8');
     const components = [];
-    let isIncomplete = /[^\P{Cc}\s]/u.test(raw);   // control characters: not text, or not UTF-8
+    // Control characters mean it isn't text, or not UTF-8. pip also takes an encoding from a
+    // comment in the first two lines.
+    const [, encoding = 'utf-8'] = raw.split('\n', 2).map((l) => /^#[^]*?coding[:=]\s*([-\w.]+)/.exec(l)).find(Boolean) || [];
+    let isIncomplete = /[^\P{Cc}\s]/u.test(raw) || !/^(?:utf[-_]?8|ascii)$/i.test(encoding);
 
     for (const line of requirementLines(raw)) {
-        if (PIP_OPTION.test(line) && !/\s-(?:[re]|-requirement|-editable)/.test(line)) continue;
+        if (isOptionLine(line)) continue;
         const target = line.replace(/^(?:-e|--editable)[\s=]*/, '');
         if (!target || isOwnFolder(target)) continue;
 
@@ -110,8 +113,15 @@ function parseRequirementsTxt(filePath) {
     return components;
 }
 
-// Options that don't name a package to install.
-const PIP_OPTION = /^-(?:[icf]|-(?:index-url|extra-index-url|no-index|constraint|find-links|no-binary|only-binary|prefer-binary|require-hashes|pre|trusted-host|use-feature)\b)/;
+// Options that don't name a package to install. pip takes shortened ones as well, so any other
+// can be "-r" or "-e".
+const PIP_OPTION = /^-(?:[icf]|-(?:index-url|extra-index-url|no-index|constraint|find-links|no-binary|only-binary|prefer-binary|require-hashes|no-require-hashes|pre|all-releases|only-final|trusted-host|use-feature)(?:=|$))/;
+
+function isOptionLine(line) {
+    // pip reads these like a shell does: "-r" and \-r are -r
+    return line.startsWith('-')
+        && line.replace(/["'\\]/g, '').split(/\s+/).every((word) => !word.startsWith('-') || PIP_OPTION.test(word));
+}
 
 // The lines as pip reads them: one that ends in "\" goes on in the next, "#" starts a comment.
 function requirementLines(text) {

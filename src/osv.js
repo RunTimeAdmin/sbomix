@@ -135,9 +135,9 @@ async function queryIds(queries, timeout) {
 }
 
 // OSV refuses these, and the whole batch with them. Without a version it answers with
-// every advisory the package ever had.
-function isValidQuery({ version, package: { name } }) {
-    return version !== '' && name !== '' && Buffer.byteLength(name) <= 1500 && name.isWellFormed() && version.isWellFormed();
+// every advisory the package ever had. Swift packages are listed by repository address.
+function isValidQuery({ version, package: { name, ecosystem } }) {
+    return version !== '' && name !== '' && (ecosystem !== 'SwiftURL' || name.includes('/')) && Buffer.byteLength(name) <= 1500 && name.isWellFormed() && version.isWellFormed();
 }
 
 // One query OSV can't take fails its whole batch, so a failed batch is split to lose

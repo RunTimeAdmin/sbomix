@@ -70,9 +70,23 @@ describe('Go modules', () => {
         assert.deepEqual(replaced('github.com/a/direct v1.2.0 => github.com/fork/direct v1.2.9'), ['github.com/fork/direct@v1.2.9']);
         assert.deepEqual(replaced('github.com/a/direct v1.1.0 => github.com/fork/direct v1.2.9'), ['github.com/a/direct@v1.2.0'], 'another version');
         assert.deepEqual(replaced('(\n\tgithub.com/a/direct => ./third_party/direct\n)'), ['github.com/a/direct@unknown'], 'a changed copy');
-        for (const version of ['v0.0.0', 'v0.0.0-00010101000000-000000000000']) {
-            assert.deepEqual(list({ 'go.mod': `go 1.22\nrequire example.com/app/lib ${version}\nreplace example.com/app/lib => ./lib\n` }), [], version);
+    });
+
+    test('modules in a folder', () => {
+        const inFolder = (main, name, version, go = '1.22') => list({ 'go.mod': `module ${main}\ngo ${go}\nrequire ${name} ${version}\nreplace ${name} => ./x\n`, 'go.sum': '' });
+        const noRelease = 'v0.0.0-00010101000000-000000000000';   // what Go writes if the folder came first
+        for (const [main, name, version] of [['example.com/app', 'example.com/app/lib', noRelease], ['github.com/a/b/cmd/x', 'github.com/a/b/lib', noRelease], ['github.com/a/b', 'github.com/a/b', 'v1.0.0'],
+            ['app', 'app/lib', noRelease], ['github.com/a/b', 'lib', noRelease], ['k8s.io/kubernetes', 'k8s.io/api', 'v0.0.0']]) {
+            assert.deepEqual(inFolder(main, name, version), [], `${main} ${name}`);
         }
+        for (const [main, name] of [['github.com/a/b', 'github.com/a/c'], ['github.com/a/b', 'github.com/a/b2'], ['example.com/app', 'example.com/app2'], ['example.com/app', 'golang.org/x/net']]) {
+            assert.deepEqual(inFolder(main, name, noRelease), [`${name}@unknown`], `${main} ${name}`);
+        }
+
+        const old = (rest, go) => list({ 'go.mod': mod(go, rest), 'go.sum': sum });
+        const folders = 'replace (\n\tgithub.com/x/y => ./y\n\tgithub.com/x/z v1.0.0 => ../z\n\texample.com/app/lib => ./lib\n\tgithub.com/x/w => github.com/x/w2 v1.0.0\n)\n';
+        assert.deepEqual(old(folders, '1.16'), ['github.com/a/direct@v1.2.0', 'github.com/b/indirect@v0.3.0', 'github.com/x/y@unknown', 'github.com/x/z@unknown'], 'they can be indirect modules');
+        assert.deepEqual(old(folders, '1.17'), ['github.com/a/direct@v1.2.0']);
     });
 
     test('the file format', () => {
@@ -82,6 +96,8 @@ describe('Go modules', () => {
         for (const odd of ['<<<<<<< HEAD', '=======', 'require github.com/x/y', 'require ( github.com/x/y v1.0.0 )', 'require (', 'some text']) {
             assert.deepEqual(list({ 'go.mod': mod('1.22', `${odd}\n`) }), ['github.com/a/direct@v1.2.0', NOT_READ], odd);
         }
+        assert.deepEqual(list({ 'go.mod': mod('1.22', 'require (\n<<<<<<< HEAD\n\tgithub.com/x/y v1.0.0\n=======\n\tgithub.com/x/y v1.1.0\n>>>>>>> main\n)\n') }),
+            ['github.com/a/direct@v1.2.0', 'github.com/x/y@v1.0.0', 'github.com/x/y@v1.1.0', NOT_READ], 'a merge conflict');
     });
 });
 
@@ -101,13 +117,20 @@ describe('requirements.txt', () => {
     });
 
     test('lines that name no package', () => {
-        const none = '\n# note\n--index-url https://SECRET@example.com/simple --extra-index-url https://example.com\n-i x\n-c constraints.txt\n--no-binary :all:\n--require-hashes\n-e .\n-e file:.\n.[dev]\n-e ../lib\n./lib ; python_version > "3"\n';
+        const none = '\n# note\n--index-url https://SECRET@example.com/simple --extra-index-url https://example.com\n-i x\n-c constraints.txt\n--no-binary :all:\n--require-hashes\n--no-require-hashes\n--only-final=:all:\n--all-releases x\n--find-links "./my wheels"\n-e .\n-e file:.\n.[dev]\n-e ../lib\n./lib ; python_version > "3"\n';
         assert.deepEqual(req(none), []);
-        for (const line of ['-r other.txt', '--requirement=other.txt', '--pre -r other.txt', '<<<<<<< HEAD', '=======', 'https://SECRET@example.com/x.whl', './vendor/x.whl', '-e ./vendor/x.tar.gz', 'django 4.2.1', 'some text',
+        for (const line of ['-r other.txt', '--requirement=other.txt', '--pre -r other.txt', '-rother.txt', '--pre "-r" other.txt', "--pre '-rother.txt'", '--pre \\-r other.txt', '--pre --requirem other.txt', '--pre -e ./x', '--edit ./x.zip',
+            './vendor/x.tbz', './vendor/x.txz', './vendor/x.tlz', './vendor/x.tar.lzma', './vendor/x.tar.bz2', '<<<<<<< HEAD', '=======', 'https://SECRET@example.com/x.whl', './vendor/x.whl', '-e ./vendor/x.tar.gz', 'django 4.2.1', 'some text',
             'django==${VERSION}', '--what', '- django==4.2.1', '# note\u001cdjango==1.0']) {
             assert.deepEqual(req(`${line}\n${line}\nflask==3.0.0\n`), ['flask@3.0.0', NOT_READ], line);
         }
         assert.deepEqual(req('# note\u2028django==4.2.1'), ['django@4.2.1'], 'pip ends the line here');
+        for (const comment of ['# -*- coding: utf-7 -*-', '\n# vim: set fileencoding=utf_16 :', '#\rcoding: utf-7']) {
+            assert.deepEqual(req(`${comment}\n# +AAo-evil==1.0\nflask==3.0.0\n`), ['flask@3.0.0', NOT_READ], comment);
+        }
+        for (const comment of ['# -*- coding: utf-8 -*-', '# coding=UTF8', '\n\n# coding: utf-7', 'x-coding==1.0 # coding: x']) {
+            assert.ok(!req(`${comment}\nflask==3.0.0\n`).includes(NOT_READ), comment);
+        }
         assert.ok(list({ 'requirements.txt': Buffer.from('\ufeffdjango==4.2.1\n', 'utf16le') }).includes(NOT_READ));
     });
 
@@ -125,6 +148,7 @@ describe('requirements.txt', () => {
 test('Pipfile.lock', () => {
     const lock = { default: { a: { version: '==1.0' }, b: { version: '*' }, c: { git: 'https://SECRET@example.com/c.git', ref: 'abc' }, d: { editable: true, path: '.' }, e: { path: './vendor/e.whl' } }, develop: { f: { version: '==2.0' } } };
     assert.deepEqual(list({ 'Pipfile.lock': JSON.stringify(lock) }), ['a@1.0', 'b@unknown', 'c@unknown', 'e@unknown', 'f@2.0']);
+    assert.deepEqual(list({ 'Pipfile.lock': JSON.stringify({ default: { a: { path: './vendor/a.txz' }, b: { path: './b' } } }) }), ['a@unknown']);
 });
 
 test('pom.xml', () => {
@@ -168,7 +192,8 @@ test('Package.resolved, pubspec.lock, packages.lock.json and composer.lock', () 
     const swift = (pin) => list({ 'Package.resolved': JSON.stringify({ pins: [{ identity: 'x', ...pin }], version: 3 }) });
     assert.deepEqual(swift({ location: 'https://github.com/a/x.git', state: { branch: 'main', revision: 'abc' } }), ['github.com/a/x@unknown']);
     assert.deepEqual(swift({ location: 'git@github.com:a/x.git', state: { version: '1.0.0' } }), ['github.com/a/x@1.0.0']);
-    assert.deepEqual(swift({ location: '/home/me/x', state: { version: '1.0.0' } }), ['x@unknown']);
+    assert.deepEqual(swift({ location: '/home/me/x', state: { version: '1.0.0' } }), ['x@1.0.0']);
+    assert.deepEqual(swift({ identity: 'mona.LinkedList', kind: 'registry', location: '', state: { version: '1.2.0' } }), ['mona.LinkedList@1.2.0']);
 
     assert.deepEqual(list({ 'pubspec.lock': 'packages:\n  a:\n    source: hosted\n    version: "1.10"\n  b:\n    source: git\n    version: "2.0.0"\n  c:\n    source: path\n    version: "0.0.1"\n  flutter:\n    source: sdk\n    version: "0.0.0"\n  d:\n    source: git\n' }),
         ['a@1.10', 'b@2.0.0', 'd@unknown']);
@@ -190,6 +215,10 @@ describe('pnpm 7 and older', () => {
         const fields = '    name: p\n    version: 1.2.3\n';
         for (const key of ['npm.example.com/p/1.2.3', 'npm.example.com/p/1.2.3_react@17.0.2', 'github.com/a/p/0123abc', 'file:../p', '@codeload.github.com/a/p/tar.gz/0123abc']) {
             assert.deepEqual(names(v5(entry(key, fields))), ['p@1.2.3'], key);
+        }
+        for (const key of ['@example.com/p/1.2.3.tgz', '@example.com/p/1.2.3']) {
+            assert.deepEqual(names(v5(entry(key, fields))), ['p@1.2.3'], key);
+            assert.deepEqual(names(v5(entry(key.replace('/p/', '/SECRET/')))), [NOT_READ], key);
         }
         assert.deepEqual(names(v5(entry('/minimist/1.2.5', fields))), ['p@unknown'], 'the key says something else');
         assert.deepEqual(names(v5(entry('npm.example.com/SECRET/a/b/c'))), [NOT_READ]);
@@ -272,6 +301,13 @@ test('a scan with an unread part is not complete', async () => {
         assert.deepEqual([totalComponents, vulnDataIncomplete], [1, false]);
         assert.equal((await scan('flask==3.0.0\n-r other.txt\n')).vulnDataIncomplete, true);
         assert.equal((await scan('flask\n')).vulnDataIncomplete, true);
+
+        fs.rmSync(path.join(dir, 'requirements.txt'));
+        for (const [location, expected] of [['https://github.com/a/x', false], ['', true]]) {
+            fs.writeFileSync(path.join(dir, 'Package.resolved'), JSON.stringify({ pins: [{ identity: 'a.x', location, state: { version: '1.0.0' } }], version: 2 }));
+            const { stats } = await generateFromDirectory(dir, { licenses: false, docker: false, aibom: false });
+            assert.equal(stats.vulnDataIncomplete, expected, 'OSV lists Swift packages by address');
+        }
     } finally {
         console.warn = warn;
         globalThis.fetch = realFetch;

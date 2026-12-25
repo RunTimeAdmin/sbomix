@@ -34,9 +34,9 @@ function parseGoModules(dir) {
         const other = mod.replaces.get(`${name}@${version}`) || mod.replaces.get(name);
         if (!other) add(name, version);
         else if (other.version) add(other.name, other.version);
-        // Replaced by a folder. v0.0.0 is what Go gives a module that has no release: one of
-        // the project's own.
-        else if (!/^v0\.0\.0(?:-00010101000000-000000000000)?$/.test(version)) add(name, UNKNOWN);
+        // Replaced by a folder: one of the project's own modules, or a changed copy of
+        // someone else's. People write v0.0.0 for a module that has no release.
+        else if (version !== 'v0.0.0' && !isOwnModule(name, mod.name)) add(name, UNKNOWN);
     }
 
     let isOdd = mod.isOdd;
@@ -47,6 +47,10 @@ function parseGoModules(dir) {
         for (const key of sum.hashes.keys()) {
             const at = key.lastIndexOf('@');
             if (!listed.has(key.slice(0, at))) add(key.slice(0, at), key.slice(at + 1));
+        }
+        // A module that comes from a folder isn't in go.sum.
+        for (const { from, version } of mod.replaces.values()) {
+            if (!version && !listed.has(from) && !isOwnModule(from, mod.name)) add(from, UNKNOWN);
         }
     }
 
@@ -61,18 +65,27 @@ function parseGoModules(dir) {
     return components;
 }
 
+// In the same repository as the main module, going by the path. Go can't download a module
+// without a dot in the first part of its path, so that is a local one too.
+function isOwnModule(name, main) {
+    const parts = main.split('/');
+    const repo  = parts.slice(0, /^(?:github\.com|gitlab\.com|bitbucket\.org)$/.test(parts[0]) ? 3 : 2).join('/');
+    return !name.split('/', 1)[0].includes('.') || `${name}/`.startsWith(`${repo}/`);
+}
+
 function parseGoMod(filePath) {
     // isOdd: there are lines Go wouldn't accept, so modules can be missing
-    const mod = { go: '', requires: [], replaces: new Map(), isOdd: false };
+    const mod = { name: '', go: '', requires: [], replaces: new Map(), isOdd: false };
 
     const read = (verb, args) => {
         const arrow = args.indexOf('=>');
         if (verb === 'go') mod.go = args[0] || '';
-        else if (verb === 'require' && args.length === 2) mod.requires.push(args);
+        else if (verb === 'module') mod.name = args[0] || '';
+        else if (verb === 'require' && args.length === 2 && /^v\d/.test(args[1])) mod.requires.push(args);
         else if (verb === 'replace' && arrow > 0) {
             const [name, version] = args.slice(arrow + 1);
-            mod.replaces.set(args.slice(0, arrow).join('@'), { name, version });
-        } else if (!/^(?:module|exclude|retract|toolchain|godebug|tool|ignore)$/.test(verb)) mod.isOdd = true;
+            mod.replaces.set(args.slice(0, arrow).join('@'), { from: args[0], name, version });
+        } else if (!/^(?:exclude|retract|toolchain|godebug|tool|ignore)$/.test(verb)) mod.isOdd = true;
     };
 
     let block = '';   // the verb of "require ("

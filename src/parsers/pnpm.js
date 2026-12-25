@@ -194,7 +194,7 @@ function splitNamed(key, pkg) {
 // "/@scope/name/1.2.3_react@17.0.2" → "/@scope/name@1.2.3", the key pnpm 8 uses. The peers
 // come after a "/" in the oldest files. Other keys are links.
 function fromV5Key(key) {
-    return key.replace(/^([^/]*\/(?:@[^/]+\/)?[^/]+)\/(\d+\.\d+\.\d+[^/_]*)(?:[/_].*)?$/s, '$1@$2');
+    return key.replace(/^([^/@]*\/(?:@[^/]+\/)?[^/]+)\/(\d+\.\d+\.\d+[^/_]*)(?:[/_].*)?$/s, '$1@$2');
 }
 
 // pnpm installs the tarball if the entry has one. `other` is the package the entry
