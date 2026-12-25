@@ -106,7 +106,10 @@ function parsePnpmV6(data) {
     for (const [key, pkg] of Object.entries(packages)) {
         // Strip leading "/" from key
         const stripped = key.startsWith('/') ? key.slice(1) : key;
-        const { name, version } = splitKey(stripped);
+        // The key of a git or tarball dependency is its link; the name is a field.
+        const { name, version } = !key.startsWith('/') && pkg.name
+            ? { name: pkg.name, version: pkg.version || 'unknown' }
+            : splitKey(stripped);
         if (!name || !version) continue;
 
         const integrity = pkg.resolution?.integrity;
@@ -162,15 +165,9 @@ function splitKey(key) {
     // Strip parenthesized peer suffixes: name@1.0.0(react@18.0.0) → name@1.0.0
     const clean = key.replace(/\([^)]*\)/g, '').trim();
 
-    if (clean.startsWith('@')) {
-        // Scoped: @scope/name@version
-        const idx = clean.indexOf('@', 1);
-        if (idx === -1) return { name: clean, version: undefined };
-        return { name: clean.slice(0, idx), version: clean.slice(idx + 1) };
-    }
-
-    const idx = clean.lastIndexOf('@');
-    if (idx <= 0) return { name: clean, version: undefined };
+    // The first "@" after the name's own: the version can be a link with an "@" in it.
+    const idx = clean.indexOf('@', 1);
+    if (idx === -1) return { name: clean, version: undefined };
     return { name: clean.slice(0, idx), version: clean.slice(idx + 1) };
 }
 

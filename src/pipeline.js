@@ -79,7 +79,9 @@ async function generateFromDirectory(dir, opts = {}) {
             allComponents.push(...comps);
             ecosystemsFound.add(lf.ecosystem);
         } catch (err) {
-            console.warn(`[sbomix] Skipped ${lf.path} (${lf.type}): ${err.message}`);
+            // The parsers' messages can quote the file, and so a token in it.
+            const reason = err instanceof SyntaxError ? 'not valid JSON' : err.message.split('\n')[0];
+            console.warn(`[sbomix] Skipped ${lf.path} (${lf.type}): ${reason}`);
         }
     }
 

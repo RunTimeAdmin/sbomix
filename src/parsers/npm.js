@@ -126,8 +126,12 @@ function walkV1(deps, out) {
 function parseYarnLock(filePath) {
     const raw = fs.readFileSync(filePath, 'utf8');
     // Yarn Berry (v2+) lockfiles are YAML and carry a __metadata block.
-    if (raw.includes('__metadata:')) {
-        return parseYarnBerry(raw);
+    if (/(?:^|\n)__metadata:/.test(raw)) {
+        try {
+            return parseYarnBerry(raw);
+        } catch {
+            // Not YAML. Yarn 1 may still read it, up to that line.
+        }
     }
     return parseYarnV1(raw);
 }
@@ -143,15 +147,17 @@ function parseYarnBerry(raw) {
     const seen = new Set();
 
     for (const [descriptor, entry] of Object.entries(data)) {
-        if (descriptor === '__metadata' || !entry || typeof entry !== 'object') continue;
-        const resolution = String(entry.resolution || descriptor);
+        if (descriptor === '__metadata') continue;
+        const resolution = String(entry?.resolution || descriptor);
         if (resolution.includes('@workspace:')) continue; // local package, not a dependency
 
         // "name@<protocol>:..." → name (handles scoped names like @angular/compiler)
-        const m = resolution.match(/^(.+?)@[a-z]+:/);
-        const name = m ? m[1] : null;
-        const version = entry.version;
-        if (!name || version === undefined || version === null) continue;
+        const m = resolution.match(/^(@?[^@]+)@([a-z]+):([^:]*)/);
+        const name = m ? m[1] : UNKNOWN;
+        // Berry writes a `resolution` and no `resolved`. Yarn 1 may read this file too, and
+        // would install what `resolved` says.
+        const isPlain = m && entry?.resolution && !entry.resolved;
+        const version = (isPlain && (m[2] === 'npm' ? EXACT.test(m[3]) && m[3] : entry.version)) || UNKNOWN;
 
         const key = `${name}@${version}`;
         if (seen.has(key)) continue;
@@ -162,26 +168,27 @@ function parseYarnBerry(raw) {
     return components;
 }
 
-// Entries as yarn writes them. Yarn also reads others (escapes, quoted keys), so an
-// entry with anything else in it counts as not checked.
-const YARN_HEADER = /^(?:"[^"\\]*"|[^\s"\\,]+)(?:, (?:"[^"\\]*"|[^\s"\\,]+))*:$/;
-const YARN_LINE   = new RegExp([
-    '^ {2}(?:version|resolved|integrity|uid|registry) (?:"[^"\\\\]*"|[^\\s"\\\\,]+)$',
-    '^ {2}(?:dependencies|optionalDependencies):$',
-    '^ {4}(?:"[^"\\\\]*"|[^\\s"\\\\,]+) (?:"[^"\\\\]*"|[^\\s"\\\\,]+)$',
-].join('|'));
+// An entry as yarn writes it: the header, the fields, the dependencies. Yarn reads other
+// layouts too, often not the way they look, so an entry with anything else in it (an
+// escape, a comment, a blank line) counts as not checked.
+const YARN_WORD  = String.raw`(?:"[^"\\\p{Cc}]*"|(?!true|false)[a-zA-Z/.-][^\s":\\,]*)`;
+const YARN_ENTRY = new RegExp(`^${YARN_WORD}(?:, ${YARN_WORD})*:`
+    + `(?:\n {2}(?:version|resolved|integrity|uid|registry) ${YARN_WORD})+`
+    + `(?:\n {2}(?:dependencies|optionalDependencies):(?:\n {4}${YARN_WORD} ${YARN_WORD})+)*$`, 'u');
 
 function parseYarnV1(raw) {
-    // Each entry: "name@range, name@range2:\n  version \"x.y.z\"\n  ..." An entry goes on
-    // until the next line that is not indented.
-    const entries = raw.replace(/\r\n/g, '\n').replace(/^[ \t]*#.*$/gm, '').split(/\n(?=\S)/)
-        .map((entry) => entry.split('\n').filter((l) => l.trim()))
-        .filter((lines) => lines.length > 1);
+    // An entry goes on until the next line that starts with something other than a space
+    // or a comment. Empty lines and comments after it are not part of it, but a line of
+    // spaces is: it can make yarn ignore the whole file.
+    const entries = raw.replace(/^\ufeff/, '').replace(/\r\n/g, '\n').split(/\n(?=[^\s#])/)
+        .map((entry) => entry.split('\n'))
+        .map((lines) => lines.slice(0, lines.findLastIndex((l) => l && !l.startsWith('#')) + 1))
+        .filter((lines) => lines.length);
     const nameToComp = new Map(); // canonical "name@version" -> comp
 
-    const parsed = entries.map((lines) => {
-        const header = lines[0].trim();
-        const names = header.replace(/:$/, '').split(', ').map((s) => s.trim().replace(/^"|"$/g, ''));
+    const parsed = entries.flatMap((lines) => {
+        const isPlain = YARN_ENTRY.test(lines.join('\n'));
+        const names = lines[0].replace(/:$/, '').split(', ').map((s) => s.replace(/^"|"$/g, ''));
         // Yarn takes the last one if a field is there twice.
         const field = (key) => (lines.findLast((l) => l.startsWith(`  ${key} `)) || '').slice(key.length + 3).replace(/^"|"$/g, '');
 
@@ -195,12 +202,19 @@ function parseYarnV1(raw) {
             }
         }
 
-        // The name comes before the first "@range" ("alias@npm:name@range" for an alias)
-        const [name] = names[0].replace(/^@?[^@]+@npm:(?=@?[^@]+@)/, '').match(/^@?[^@]*/);
-        const isPlain = YARN_HEADER.test(header) && lines.slice(1).every((l) => YARN_LINE.test(l));
-        const pkg = isPlain ? installed({ name, version: field('version') || UNKNOWN, resolved: field('resolved') }) : { name, version: UNKNOWN };
-
-        return { ...pkg, integrity: field('integrity'), requires, _names: names };
+        const version = field('version') || UNKNOWN;
+        const resolved = field('resolved');
+        // Without `resolved`, yarn looks up each name@range in the header again.
+        return (resolved ? names.slice(0, 1) : names).map((pattern) => {
+            // "alias@npm:name@range" for an alias
+            const [, name, range] = /^(@?[^@]*)@?(?:npm:)?(.*)$/s.exec(pattern.replace(/^@?[^@]+@npm:(?=@?[^@]+@)/, ''));
+            let pkg = { name, version: UNKNOWN };
+            if (isPlain && resolved) pkg = installed({ name, version, resolved });
+            else if (isPlain && EXACT.test(range)) pkg.version = range;
+            else if (isPlain && /^(?:file|link):/.test(range)) pkg.version = version;
+            if (!/^(?:@[\w.~-]+\/)?[\w.~!*'()-]+$/.test(pkg.name)) pkg = { name: UNKNOWN, version: UNKNOWN };
+            return { ...pkg, integrity: field('integrity'), requires, _names: resolved ? names : [pattern] };
+        });
     });
 
     // Build name@range -> package lookup (for resolving requires)
@@ -237,6 +251,7 @@ function parseYarnV1(raw) {
 // ── helpers ───────────────────────────────────────────────────────────────────
 
 const UNKNOWN = 'unknown';
+const EXACT   = /^\d+\.\d+\.\d+(?:[-+][\w.+-]+)?$/;
 
 // "colors": "npm:chalk@5.6.1" installs chalk under the name colors.
 function unalias(name, version) {
@@ -259,9 +274,12 @@ function installed({ name, alias, version, resolved }) {
     try {
         url = new URL(resolved);
     } catch {
-        return { name, version: /^\d[\w.+-]*$/.test(resolved) ? resolved : UNKNOWN };   // npm installs name@resolved
+        return { name, version: EXACT.test(resolved) ? resolved : UNKNOWN };   // npm installs name@resolved
     }
-    if (url.protocol === 'npm:') return unalias(name, url.href);
+    if (url.protocol === 'npm:') {
+        const real = unalias(name, url.href);
+        return EXACT.test(real.version) ? real : { name: real.name, version: UNKNOWN };
+    }
     const tarball = fromTarball(url);
     if (tarball) return tarball;
     if (alias || /^registry\.(npmjs\.org|yarnpkg\.com)\.?$/.test(url.hostname)) return { name: alias || name, version: UNKNOWN };
