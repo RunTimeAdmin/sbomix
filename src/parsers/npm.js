@@ -22,9 +22,9 @@ const { createComponent, makePurl, UNKNOWN, EXACT } = require('../component');
 function parsePackageLock(filePath) {
     const raw = fs.readFileSync(filePath, 'utf8');
     const data = JSON.parse(raw);
-    const v = data.lockfileVersion || 1;
-    if (v >= 2 && data.packages) return parseV3(data);
-    return parseV1(data);
+    if (!data.packages) return parseV1(data);
+    // npm 7 and later read `packages` whatever the version says, npm 6 reads `dependencies`.
+    return data.lockfileVersion >= 2 ? parseV3(data) : [...parseV3(data), ...parseV1(data)];
 }
 
 const PACKAGE_NAME = /^(?:@[\w.~-]+\/)?[\w.~!*'()-]+$/;
@@ -41,23 +41,24 @@ function parseV3(data) {
         // Extract canonical name: last segment after "node_modules/"
         const parts = path.split('node_modules/').filter(Boolean);
         const folder = parts[parts.length - 1].replace(/\/$/, '');
+        const isInstalled = path.includes('node_modules/');   // and not one of the project's own
         // An installed package has its own `name` here when it is an alias.
-        const alias = path.includes('node_modules/') && pkg.name && pkg.name !== folder ? pkg.name : undefined;
-        const isOdd = alias && !(typeof alias === 'string' && PACKAGE_NAME.test(alias));
+        const alias = isInstalled && pkg.name && pkg.name !== folder ? pkg.name : undefined;
+        const isOdd = isInstalled && ![folder, alias ?? folder].every((n) => typeof n === 'string' && PACKAGE_NAME.test(n));
         const [{ name, version }, other] = installed({
             name: folder,
             alias: isOdd ? undefined : alias,
             version: isOdd ? UNKNOWN : pkg.version,
             resolved: pkg.resolved,
         });
-        if (!version) continue;
+        if (!version && !isInstalled) continue;
 
         if (byPath.has(path)) continue; // dedupe hoisted copies
         if (other) others.push(createComponent({ ...other, ecosystem: 'npm' }));
 
         const comp = createComponent({
             name,
-            version,
+            version: version || UNKNOWN,
             ecosystem: 'npm',
             scope: pkg.dev ? 'dev' : (pkg.optional ? 'optional' : 'required'),
             integrity: pkg.integrity || '',
@@ -110,7 +111,6 @@ function parseV1(data) {
 function walkV1(deps, out) {
     for (const [name, pkg] of Object.entries(deps)) {
         const [real, other] = installed({ name, version: pkg.version, resolved: pkg.resolved });
-        if (!real.version) continue;
         const requires = pkg.requires || {};
         const childComps = [];
         if (pkg.dependencies) walkV1(pkg.dependencies, childComps);
@@ -118,7 +118,8 @@ function walkV1(deps, out) {
         if (other) out.push(createComponent({ ...other, ecosystem: 'npm' }));
 
         const comp = createComponent({
-            ...real,
+            name: real.name,
+            version: real.version || UNKNOWN,
             ecosystem: 'npm',
             scope: pkg.dev ? 'dev' : (pkg.optional ? 'optional' : 'required'),
             integrity: pkg.integrity || '',
@@ -154,7 +155,7 @@ function parseYarnLock(filePath) {
 // and `resolution` (e.g. "@scope/pkg@npm:1.2.3"). We derive name+version from
 // the resolution and skip the project's own workspace packages.
 function parseYarnBerry(raw) {
-    const data = yaml.parse(raw) || {};
+    const data = yaml.parse(raw, { logLevel: 'error' }) || {};
     // Yarn 1 can read YAML too, and only ignores a file with this block filled in.
     if (!data.__metadata?.version) throw new Error('not a Yarn Berry lock file');
     const components = [];
@@ -163,7 +164,7 @@ function parseYarnBerry(raw) {
     for (const [descriptor, entry] of Object.entries(data)) {
         if (descriptor === '__metadata') continue;
         const resolution = String(entry?.resolution || descriptor);
-        if (resolution.includes('@workspace:')) continue; // local package, not a dependency
+        if (/^@?[^@]+@workspace:/.test(resolution)) continue; // local package, not a dependency
 
         // "name@<protocol>:..." → name (handles scoped names like @angular/compiler)
         const m = resolution.match(/^(@?[^@]+)@([a-z]+):([^:]*)/);
@@ -338,4 +339,4 @@ function normLicense(raw) {
     return [];
 }
 
-module.exports = { parsePackageLock, parseYarnLock };
+module.exports = { parsePackageLock, parseYarnLock, installed, PACKAGE_NAME };

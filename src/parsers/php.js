@@ -1,7 +1,7 @@
 'use strict';
 
 const fs = require('fs');
-const { createComponent } = require('../component');
+const { createComponent, UNKNOWN } = require('../component');
 
 /**
  * Parse composer.lock (PHP Composer dependency lock file).
@@ -55,7 +55,7 @@ function parseComposerLock(filePath) {
 
 function buildComponent(pkg, scope) {
     // Composer versions often have a leading 'v'
-    const version = (pkg.version || '').replace(/^v/, '');
+    const version = (pkg.version || UNKNOWN).replace(/^v/, '');
 
     // SHA-1 content hash from dist
     const hashes = pkg.dist?.shasum

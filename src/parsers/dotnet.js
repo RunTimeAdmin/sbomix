@@ -1,7 +1,7 @@
 'use strict';
 
 const fs = require('fs');
-const { createComponent } = require('../component');
+const { createComponent, UNKNOWN } = require('../component');
 
 /**
  * Parse packages.lock.json (NuGet dependency lock file)
@@ -34,8 +34,8 @@ function parsePackagesLock(filePath) {
     // First pass: collect all packages across all target frameworks (dedup)
     for (const packages of Object.values(data.dependencies || {})) {
         for (const [name, pkg] of Object.entries(packages)) {
-            const version = pkg.resolved;
-            if (!version) continue;
+            if (pkg.type === 'Project') continue;   // another project of the same solution
+            const version = pkg.resolved || UNKNOWN;
 
             const key = `${name.toLowerCase()}@${version}`;
             if (seen.has(key)) continue;

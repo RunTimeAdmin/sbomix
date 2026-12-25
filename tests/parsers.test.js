@@ -292,7 +292,7 @@ describe('npm lock entries are listed by the tarball they install', () => {
         const git = '    name: minimist\n    version: 1.2.5\n';
         assert.deepEqual(v6('github.com/a/b/abc', `${git}    dependencies: {a: 1, b: {toString: 1}}\n`), [real]);
         const odd = `lockfileVersion: '6.0'\npackages:\n  a/b/abc:\n${git}    resolution: {integrity: 1}\n  a/b/def:\n`;
-        assert.deepEqual(parse('pnpm-lock.yaml', odd, parsePnpmLock), [real]);
+        assert.deepEqual(parse('pnpm-lock.yaml', odd, parsePnpmLock), [real, 'pkg:npm/unknown@unknown']);
         const entry = (key) => `  ${key}:\n    resolution: {integrity: sha512-aaaa}\n`;
         const conflict = `<<<<<<< HEAD\n${entry('/ms@2.1.3')}=======\n${entry('/ms@2.1.2')}>>>>>>> other\n`;
         for (const [before, listed] of [['', []], [entry('/minimist@1.2.5'), [real]]]) {
@@ -704,9 +704,9 @@ describe('PHP parser', () => {
 });
 
 describe('Swift Package.resolved parser', () => {
-    test('parses 3 versioned pins (excludes branch-only pin)', () => {
+    test('parses all 4 pins', () => {
         const comps = parseSwiftPackageResolved(path.join(FIXTURES, 'Package.resolved'));
-        assert.equal(comps.length, 3, `expected 3, got ${comps.length}`);
+        assert.equal(comps.length, 4, `expected 4, got ${comps.length}`);
     });
 
     test('purls use pkg:swift/ with host-qualified name', () => {
@@ -733,10 +733,9 @@ describe('Swift Package.resolved parser', () => {
         }
     });
 
-    test('branch-pinned entry skipped (no version)', () => {
+    test('a pin on a branch has no version', () => {
         const comps = parseSwiftPackageResolved(path.join(FIXTURES, 'Package.resolved'));
-        assert.ok(!comps.find(c => c.name.includes('branch-pinned')),
-            'branch-pinned entry should be excluded');
+        assert.equal(comps.find(c => c.name.includes('branch-pinned')).version, 'unknown');
     });
 });
 

@@ -108,4 +108,8 @@ function createComponent(opts) {
     };
 }
 
-module.exports = { createComponent, makePurl, parseIntegritySRI, UNKNOWN, EXACT };
+// Stands for whatever is in the part of a lock file that can't be read. Without a version
+// it counts as not checked, so the scan doesn't look complete.
+const unreadPart = (ecosystem) => createComponent({ name: UNKNOWN, version: UNKNOWN, ecosystem });
+
+module.exports = { createComponent, unreadPart, makePurl, parseIntegritySRI, UNKNOWN, EXACT };

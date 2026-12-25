@@ -1,7 +1,7 @@
 'use strict';
 
 const fs = require('fs');
-const { createComponent } = require('../component');
+const { createComponent, unreadPart } = require('../component');
 
 /**
  * Parse Gemfile.lock (Bundler Ruby dependency lock file).
@@ -27,6 +27,7 @@ function parseGemfileLock(filePath) {
 
     let inSpecs     = false;
     let currentName = null;
+    let isIncomplete = false;
 
     for (const line of lines) {
         const trimmed = line.trimEnd();
@@ -39,19 +40,22 @@ function parseGemfileLock(filePath) {
             inSpecs = false;
             continue;
         }
-        if (!inSpecs) continue;
         if (!lstripped) continue;
 
         const indent = trimmed.length - lstripped.length;
+        // Only section names start a line. Anything else is a merge conflict, or no lock file.
+        if (indent === 0 && !/^[A-Z][A-Z ]*$/.test(lstripped)) isIncomplete = true;
+        if (!inSpecs) continue;
 
         if (indent === 4) {
             // "    name (version)" — a gem entry
-            const m = lstripped.match(/^(.+?)\s+\(([^)]+)\)$/);
-            if (!m) continue;
-            const name    = m[1];
-            const version = m[2].replace(/-.*/, '');   // without the platform: 1.16.5-x86_64-linux
-            // Skip entries whose "version" is actually a constraint (no semver digit start)
-            if (!/^\d/.test(version)) continue;
+            // The version is without the platform: 1.16.5-x86_64-linux
+            const m = lstripped.match(/^(\S+) \((\d[^)\s-]*)(?:-[^)\s]*)?\)$/);
+            if (!m) {
+                isIncomplete = true;
+                continue;
+            }
+            const [, name, version] = m;
             if (byName.get(name)?.version === version) {   // the same gem for another platform
                 currentName = name;
                 continue;
@@ -89,6 +93,7 @@ function parseGemfileLock(filePath) {
         }
     }
 
+    if (isIncomplete) components.push(unreadPart('gem'));
     return components;
 }
 
