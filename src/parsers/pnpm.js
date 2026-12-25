@@ -9,21 +9,25 @@ const { createComponent, parseIntegritySRI, UNKNOWN } = require('../component');
  * Supports lockfileVersion 5.x, 6.x (pnpm 7-8), and 9.x (pnpm 9+)
  */
 function parsePnpmLock(filePath) {
-    const raw  = fs.readFileSync(filePath, 'utf8');
-    const data = loadPnpmYaml(raw);
+    const docs = yaml.parseAllDocuments(fs.readFileSync(filePath, 'utf8'));
+    const data = mergeDocs(docs);
     const ver  = String(data.lockfileVersion || '6');
     const major = parseInt(ver.split('.')[0], 10);
 
-    if (major >= 9) return parsePnpmV9(data);
-    return parsePnpmV6(data);
+    const components = major >= 9 ? parsePnpmV9(data) : parsePnpmV6(data);
+    // With an error in the YAML (merge conflict markers, say) packages can be missing.
+    if (docs.some((d) => d.errors.length)) {
+        components.push(createComponent({ name: UNKNOWN, version: UNKNOWN, ecosystem: 'npm' }));
+    }
+    return components;
 }
 
 // A pnpm-lock.yaml is usually one YAML document, but some real locks (e.g.
 // pnpm's own repo) concatenate multiple lockfileVersion documents. yaml.parse()
 // throws on those ("Source contains multiple documents"), so parse them all and
 // merge the maps — losing no packages, and never aborting the scan.
-function loadPnpmYaml(raw) {
-    const docs = yaml.parseAllDocuments(raw)
+function mergeDocs(parsed) {
+    const docs = parsed
         .map((d) => d.toJS())
         .filter((d) => d && typeof d === 'object');
     if (docs.length === 0) return {};

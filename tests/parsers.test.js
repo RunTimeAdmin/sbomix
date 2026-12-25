@@ -293,6 +293,12 @@ describe('npm lock entries are listed by the tarball they install', () => {
         assert.deepEqual(v6('github.com/a/b/abc', `${git}    dependencies: {a: 1, b: {toString: 1}}\n`), [real]);
         const odd = `lockfileVersion: '6.0'\npackages:\n  a/b/abc:\n${git}    resolution: {integrity: 1}\n  a/b/def:\n`;
         assert.deepEqual(parse('pnpm-lock.yaml', odd, parsePnpmLock), [real]);
+        const entry = (key) => `  ${key}:\n    resolution: {integrity: sha512-aaaa}\n`;
+        const conflict = `<<<<<<< HEAD\n${entry('/ms@2.1.3')}=======\n${entry('/ms@2.1.2')}>>>>>>> other\n`;
+        for (const [before, listed] of [['', []], [entry('/minimist@1.2.5'), [real]]]) {
+            const file = `lockfileVersion: '6.0'\n\npackages:\n\n${before}${conflict}`;
+            assert.deepEqual(parse('pnpm-lock.yaml', file, parsePnpmLock), [...listed, 'pkg:npm/unknown@unknown'], 'read as far as possible');
+        }
         // and one odd entry must not cost us the rest of the file
         assert.deepEqual(v6('file:x:', '    name: 1\n'), ['pkg:npm/1@unknown']);
         assert.deepEqual(v6('file:x:', '    name: {toString: 1}\n    version: {toString: 1}\n'), ['pkg:npm/unknown@unknown']);
