@@ -4,7 +4,7 @@ services:
     environment:
       POSTGRES_DB:       sbomix
       POSTGRES_USER:     sbomix
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-changeme}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./src/api/schema.sql:/docker-entrypoint-initdb.d/init.sql:ro
@@ -19,7 +19,7 @@ services:
     ports:
       - "127.0.0.1:${PORT:-3080}:3080"
     environment:
-      DATABASE_URL:      postgres://sbomix:${POSTGRES_PASSWORD:-changeme}@db:5432/sbomix
+      DATABASE_URL:      postgres://sbomix:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}@db:5432/sbomix
       ADMIN_KEY:         ${ADMIN_KEY:?ADMIN_KEY must be set in .env}
       HMAC_SECRET:       ${HMAC_SECRET:?HMAC_SECRET must be set in .env}
       PORT:              3080
@@ -57,7 +57,7 @@ services:
     build: .
     command: ["node", "src/api/workers/scanWorker.js"]
     environment:
-      DATABASE_URL:     postgres://sbomix:${POSTGRES_PASSWORD:-changeme}@db:5432/sbomix
+      DATABASE_URL:     postgres://sbomix:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}@db:5432/sbomix
       HMAC_SECRET:      ${HMAC_SECRET:?HMAC_SECRET must be set in .env}
       RESEND_API_KEY:   ${RESEND_API_KEY:-}
       RESEND_FROM:      ${RESEND_FROM:-}
