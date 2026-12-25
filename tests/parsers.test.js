@@ -59,6 +59,47 @@ describe('npm parser', () => {
     });
 });
 
+// npm:chalk@5.6.1 installed under another name must be listed, and looked up, as chalk.
+describe('npm aliases', () => {
+    const fs = require('node:fs');
+    const parse = (file, text, fn) => {
+        const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'sbomix-alias-'));
+        try {
+            fs.writeFileSync(path.join(dir, file), text);
+            return fn(path.join(dir, file)).map((c) => [c.purl, c.dependsOn]);
+        } finally {
+            fs.rmSync(dir, { recursive: true });
+        }
+    };
+    const chalk = 'pkg:npm/chalk@5.6.1', scoped = 'pkg:npm/%40s%2Fp@2.0.0', app = 'pkg:npm/app@1.0.0';
+
+    test('package-lock.json v3', () => {
+        assert.deepEqual(parse('package-lock.json', JSON.stringify({ lockfileVersion: 3, packages: {
+            '': { name: 'root' },
+            'packages/app': { name: 'local-app', version: '1.0.0' },
+            'node_modules/app': { version: '1.0.0', dependencies: { colors: 'npm:chalk@^5' } },
+            'node_modules/colors': { name: 'chalk', version: '5.6.1' },
+        } }), parsePackageLock), [['pkg:npm/packages/app@1.0.0', []], [app, [chalk]], [chalk, []]]);
+    });
+
+    test('package-lock.json v1', () => {
+        assert.deepEqual(parse('package-lock.json', JSON.stringify({ lockfileVersion: 1, dependencies: {
+            app: { version: '1.0.0', requires: { colors: 'npm:chalk@5.6.1' } },
+            colors: { version: 'npm:chalk@5.6.1' },
+            other: { version: 'npm:@s/p@2.0.0' },
+        } }), parsePackageLock), [[app, [chalk]], [chalk, []], [scoped, []]]);
+    });
+
+    test('yarn.lock v1', () => {
+        assert.deepEqual(parse('yarn.lock', [
+            '# yarn lockfile v1', '',
+            'app@^1.0.0:\n  version "1.0.0"\n  dependencies:\n    colors "npm:chalk@5.6.1"\n    other "npm:@s/p@^2"', '',
+            '"colors@npm:chalk@5.6.1", chalk@^5.0.0:\n  version "5.6.1"', '',
+            '"other@npm:@s/p@^2":\n  version "2.0.0"', '',
+        ].join('\n'), parseYarnLock), [[app, [chalk, scoped]], [chalk, []], [scoped, []]]);
+    });
+});
+
 describe('cargo parser', () => {
     test('parses Cargo.lock and returns all packages', () => {
         const comps = parseCargoLock(path.join(FIXTURES, 'Cargo.lock'));
