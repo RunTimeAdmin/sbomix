@@ -2,6 +2,13 @@
 
 Changes to the sbomix CLI, the GitHub Action and the self-hosted API.
 
+## Unreleased
+
+### Fixed
+
+- pnpm 9 and later: packages are read from `snapshots` too, which is the part pnpm installs from. If an entry has a `version` or a source that doesn't fit its key, both are listed, as for npm and Yarn. The version is `unknown` if a registry entry has a git or folder source.
+- pnpm: in a file with several YAML documents, each one is read by its own format. A file with YAML that pnpm never writes, such as anchors or merge keys (`<<`), counts as incomplete.
+
 ## 2.3.0 (2026-12-25)
 
 ### Fixed
