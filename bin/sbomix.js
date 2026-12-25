@@ -218,10 +218,10 @@ async function runScan(source, opts) {
                 cleanup   = cloned.cleanup;
                 commitSha = cloned.commitSha;
                 repoName  = repoName || target.repo;
-                repoVer   = repoVer  || target.ref || commitSha?.slice(0, 7) || 'unknown';
+                repoVer   = repoVer  || cloned.ref || commitSha?.slice(0, 7) || 'unknown';
 
                 if (!opts.json) {
-                    process.stdout.write(`  Scanning ${target.owner}/${target.repo}${target.ref ? `@${target.ref}` : ''}\n\n`);
+                    process.stdout.write(`  Scanning ${target.owner}/${target.repo}${cloned.ref ? `@${cloned.ref}` : ''}\n\n`);
                 }
             } else {
                 scanDir  = path.resolve(source);

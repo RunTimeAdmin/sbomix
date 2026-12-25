@@ -117,6 +117,19 @@ describe('cloneRepo and cloneRepoAsync hand git the hardened arguments', {
         checkArgs(recorded());
     });
 
+    // The stand-in fails every command, so the clone still gets the full name.
+    test('a folder URL looks up the refs first, with the same hardening', async () => {
+        const target = { owner: 'o', repo: 'r', ref: 'main/src', refOrFolder: true };
+        for (const clone of [async () => cloneRepo(target, { quiet: true }), () => cloneRepoAsync(target)]) {
+            fs.rmSync(log, { force: true });
+            await assert.rejects(clone);
+            const args = recorded();
+            assert.deepEqual(args.slice(0, 9), ['-c', 'core.symlinks=false', '-c', 'protocol.file.allow=never',
+                'ls-remote', '--heads', '--tags', '--', 'https://github.com/o/r.git']);
+            assert.equal(args[args.indexOf('--branch') + 1], 'main/src');
+        }
+    });
+
     test('a hostile ref never reaches git', () => {
         fs.rmSync(log, { force: true });
         assert.throws(() => cloneRepo({ owner: 'o', repo: 'r', ref: '--upload-pack=touch /tmp/x' }, { quiet: true }), /Invalid git ref/);
