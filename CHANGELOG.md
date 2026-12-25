@@ -33,7 +33,7 @@ Changes to the sbomix CLI, the GitHub Action and the self-hosted API.
 - Dockerfiles: `FROM base`, where `base` is an earlier build stage, is no longer reported as an unpinned image or listed in the SBOM.
 - GitHub scans (CLI and hosted): a branch or tag that doesn't exist is reported as "Ref 'x' not found in owner/repo". It used to say the repository was missing.
 - A package that several modules use, or that a `package-lock.json` has in several places, counts once in the summary, the vulnerability and critical counts, the license check and the CRA report. It was counted every time, so these numbers can go down. The SBOM files already listed it once.
-- A package that one module ships and another only tests with is no longer marked `excluded` or `optional` in the CycloneDX file. The first module read decided. In a pnpm workspace, every direct development dependency was marked, even if another part ships it. The dependencies of a package now come from every module that has it.
+- A package that one module ships and another only tests with is no longer marked `excluded` or `optional` in the CycloneDX file. The first module read decided. In a pnpm workspace, a direct development dependency was marked even if another part ships it. The dependencies of a package now come from every module that has it.
 - pnpm: a dependency on a package with peers (`4.18.2(react@18.2.0)`) is in the SBOM's dependency list, and so are optional dependencies. With peers inside peers, pnpm 8 packages had a version like `1.0.0)` and weren't checked.
 - npm: a `%` in a package name is encoded in its purl.
 - AI-BOM: Python packages written with an underscore, such as `google_generativeai`, are recognized.

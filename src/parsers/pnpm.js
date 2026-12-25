@@ -56,6 +56,7 @@ function parsePnpmV9(data) {
     const components = [];
     const others     = [];
     const purlMap    = new Map();   // "name@version" → purl
+    const compByKey  = new Map();
 
     // First pass: build components from packages map
     for (const [key, pkg] of Object.entries(packages)) {
@@ -72,20 +73,17 @@ function parsePnpmV9(data) {
             license: pkg.license || null,
             scope: 'required',
         });
-        purlMap.set(key, comp.purl);
+        purlMap.set(withoutPeers(key), comp.purl);
+        compByKey.set(withoutPeers(key), comp);
         components.push(comp);
     }
     // An alias has the whole key as its version.
     const purlOf = (name, version) => purlMap.get(`${name}@${withoutPeers(version)}`) || purlMap.get(withoutPeers(version));
 
-    // Build lookup index for O(1) component resolution in the next pass
-    const compByKey = new Map(components.map(c => [`${c.name}@${c.version}`, c]));
-
     // Second pass: wire dependency edges from snapshots
     for (const [key, snap] of Object.entries(snapshots)) {
         const deps = { ...snap?.dependencies, ...snap?.optionalDependencies };
-        const { name, version } = splitKey(key);
-        const comp = compByKey.get(`${name}@${version}`);
+        const comp = compByKey.get(withoutPeers(key));
         if (!comp) continue;
 
         for (const [depName, depVer] of Object.entries(deps)) {
@@ -107,7 +105,8 @@ function parsePnpmV6(data, isV5) {
     const components = [];
     const others     = [];
     const purlMap    = new Map();   // "/name@version" → purl
-    const refOf      = (name, version) => (version.startsWith('/') ? version : `/${name}${isV5 ? '/' : '@'}${version}`);
+    // An alias, and a package from git or another registry, has the whole key as its version.
+    const purlOf     = (name, version) => purlMap.get(`/${name}${isV5 ? '/' : '@'}${version}`) || purlMap.get(version);
 
     // First pass: build all components
     for (const [key, value] of Object.entries(packages)) {
@@ -128,16 +127,15 @@ function parsePnpmV6(data, isV5) {
         purlMap.set(key, comp.purl);
 
         // Store raw dep refs for resolution in second pass
-        comp._depRefs = Object.entries({ ...pkg.dependencies, ...pkg.optionalDependencies })
-            .filter(([, v]) => typeof v === 'string').map(([n, v]) => refOf(n, v));
+        comp._depRefs = Object.entries({ ...pkg.dependencies, ...pkg.optionalDependencies });
 
         components.push(comp);
     }
 
     // Second pass: resolve dep refs to purls
     for (const comp of components) {
-        for (const ref of comp._depRefs) {
-            const depPurl = purlMap.get(ref);
+        for (const [depName, depVer] of comp._depRefs) {
+            const depPurl = purlOf(depName, asText(depVer));
             if (depPurl) comp.dependsOn.push(depPurl);
         }
         delete comp._depRefs;
@@ -145,8 +143,7 @@ function parsePnpmV6(data, isV5) {
 
     // Catches cases pkg.dev wasn't set
     const importers = data.importers || {};
-    markDevDeps(Object.keys(importers).length > 0 ? importers : { '.': data }, components,
-        (name, version) => purlMap.get(refOf(name, version)));
+    markDevDeps(Object.keys(importers).length > 0 ? importers : { '.': data }, components, purlOf);
 
     return [...components, ...others];
 }
@@ -173,7 +170,7 @@ function splitKey(key) {
  * name and version too, as in "npm.example.com/name@1.0.0": those have to be the same.
  */
 function splitNamed(key, pkg) {
-    const text    = (value) => (['string', 'number'].includes(typeof value) && String(value).trim()) || UNKNOWN;
+    const text    = (value) => asText(value).trim() || UNKNOWN;
     const name    = text(pkg.name);
     const version = text(pkg.version);
     const bare    = withoutPeers(key);
@@ -182,9 +179,11 @@ function splitNamed(key, pkg) {
     return { name, version: isSame ? version : UNKNOWN };
 }
 
+const asText = (value) => (['string', 'number'].includes(typeof value) ? String(value) : '');
+
 // "a@1.0.0(b@2.0.0(c@3.0.0))(d@4.0.0)" → "a@1.0.0"
 function withoutPeers(key) {
-    const text = String(key).trim();
+    const text = asText(key).trim();
     let end = text.length, depth = 0;
     for (let i = end - 1; i >= 0 && (depth > 0 || text[i] === ')'); i--) {
         if (text[i] === ')') depth++;
@@ -217,7 +216,7 @@ function fromTarball(id, pkg) {
  */
 function markDevDeps(importers, components, purlOf) {
     const direct = (type) => Object.values(importers).flatMap((importer) => Object.entries(importer?.[type] || {}))
-        .map(([name, spec]) => purlOf(name, String(spec?.version ?? spec)));
+        .map(([name, spec]) => purlOf(name, asText(spec?.version ?? spec)));
     const needs = new Map();   // purl → purls, for a package with several sets of peers too
     for (const comp of components) {
         if (!needs.has(comp.purl)) needs.set(comp.purl, []);
