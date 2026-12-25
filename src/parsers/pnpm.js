@@ -55,7 +55,7 @@ function parsePnpmV9(data) {
     const importers  = data.importers  || { '.': data };
     const components = [];
     const others     = [];
-    const purlMap    = {};   // "name@version" → purl
+    const purlMap    = new Map();   // "name@version" → purl
 
     // First pass: build components from packages map
     for (const [key, pkg] of Object.entries(packages)) {
@@ -72,30 +72,29 @@ function parsePnpmV9(data) {
             license: pkg.license || null,
             scope: 'required',
         });
-        purlMap[key] = comp.purl;
+        purlMap.set(key, comp.purl);
         components.push(comp);
     }
+    // An alias has the whole key as its version.
+    const purlOf = (name, version) => purlMap.get(`${name}@${withoutPeers(version)}`) || purlMap.get(withoutPeers(version));
 
-    // Build lookup index for O(1) component resolution in the next two passes
+    // Build lookup index for O(1) component resolution in the next pass
     const compByKey = new Map(components.map(c => [`${c.name}@${c.version}`, c]));
 
     // Second pass: wire dependency edges from snapshots
     for (const [key, snap] of Object.entries(snapshots)) {
-        if (!snap.dependencies) continue;
+        const deps = { ...snap?.dependencies, ...snap?.optionalDependencies };
         const { name, version } = splitKey(key);
         const comp = compByKey.get(`${name}@${version}`);
         if (!comp) continue;
 
-        for (const [depName, depVer] of Object.entries(snap.dependencies)) {
-            const depPurl = purlMap[`${depName}@${depVer}`];
+        for (const [depName, depVer] of Object.entries(deps)) {
+            const depPurl = purlOf(depName, depVer);
             if (depPurl) comp.dependsOn.push(depPurl);
         }
     }
 
-    // Mark dev deps from importers
-    for (const importer of Object.values(importers)) {
-        markDevDeps(importer.devDependencies || {}, compByKey);
-    }
+    markDevDeps(importers, components, purlOf);
 
     return [...components, ...others];
 }
@@ -107,7 +106,8 @@ function parsePnpmV6(data, isV5) {
     const packages   = data.packages || {};
     const components = [];
     const others     = [];
-    const purlMap    = {};   // "/name@version" → purl
+    const purlMap    = new Map();   // "/name@version" → purl
+    const refOf      = (name, version) => (version.startsWith('/') ? version : `/${name}${isV5 ? '/' : '@'}${version}`);
 
     // First pass: build all components
     for (const [key, value] of Object.entries(packages)) {
@@ -125,37 +125,28 @@ function parsePnpmV6(data, isV5) {
             license: pkg.license || null,
             scope: pkg.dev ? 'dev' : 'required',
         });
-        purlMap[key] = comp.purl;
+        purlMap.set(key, comp.purl);
 
         // Store raw dep refs for resolution in second pass
-        if (pkg.dependencies) {
-            comp._depRefs = Object.entries(pkg.dependencies).filter(([, v]) => typeof v === 'string').map(
-                ([n, v]) => (v.startsWith('/') ? v : `/${n}${isV5 ? '/' : '@'}${v}`)
-            );
-        }
+        comp._depRefs = Object.entries({ ...pkg.dependencies, ...pkg.optionalDependencies })
+            .filter(([, v]) => typeof v === 'string').map(([n, v]) => refOf(n, v));
 
         components.push(comp);
     }
 
     // Second pass: resolve dep refs to purls
     for (const comp of components) {
-        for (const ref of (comp._depRefs || [])) {
-            const depPurl = purlMap[ref];
+        for (const ref of comp._depRefs) {
+            const depPurl = purlMap.get(ref);
             if (depPurl) comp.dependsOn.push(depPurl);
         }
         delete comp._depRefs;
     }
 
-    // Mark dev deps declared at root (catches cases pkg.dev wasn't set)
-    const compByKeyV6 = new Map(components.map(c => [`${c.name}@${c.version}`, c]));
+    // Catches cases pkg.dev wasn't set
     const importers = data.importers || {};
-    if (Object.keys(importers).length > 0) {
-        for (const importer of Object.values(importers)) {
-            markDevDeps(importer.devDependencies || {}, compByKeyV6);
-        }
-    } else {
-        markDevDeps(data.devDependencies || {}, compByKeyV6);
-    }
+    markDevDeps(Object.keys(importers).length > 0 ? importers : { '.': data }, components,
+        (name, version) => purlMap.get(refOf(name, version)));
 
     return [...components, ...others];
 }
@@ -168,7 +159,7 @@ function parsePnpmV6(data, isV5) {
  */
 function splitKey(key) {
     // Strip parenthesized peer suffixes: name@1.0.0(react@18.0.0) → name@1.0.0
-    const clean = key.replace(/\([^)]*\)/g, '').trim();
+    const clean = withoutPeers(key);
 
     // The first "@" after the name's own: the version can be a link with an "@" in it.
     const idx = clean.indexOf('@', 1);
@@ -185,10 +176,21 @@ function splitNamed(key, pkg) {
     const text    = (value) => (['string', 'number'].includes(typeof value) && String(value).trim()) || UNKNOWN;
     const name    = text(pkg.name);
     const version = text(pkg.version);
-    const bare    = key.replace(/\([^)]*\)/g, '').trim();
+    const bare    = withoutPeers(key);
     const inKey   = /^(?:[^@]*\/)?((?:@[^/@]+\/)?[^/@]+@[^/@]+)$/.exec(bare);
     const isSame  = inKey ? inKey[1] === `${name}@${version}` : !/.@/s.test(bare);
     return { name, version: isSame ? version : UNKNOWN };
+}
+
+// "a@1.0.0(b@2.0.0(c@3.0.0))(d@4.0.0)" → "a@1.0.0"
+function withoutPeers(key) {
+    const text = String(key).trim();
+    let end = text.length, depth = 0;
+    for (let i = end - 1; i >= 0 && (depth > 0 || text[i] === ')'); i--) {
+        if (text[i] === ')') depth++;
+        if (text[i] === '(' && --depth === 0) end = i;
+    }
+    return text.slice(0, end);
 }
 
 // "/@scope/name/1.2.3_react@17.0.2" → "/@scope/name@1.2.3", the key pnpm 8 uses. The peers
@@ -205,15 +207,30 @@ function fromTarball(id, pkg) {
     return {
         name: real.name,
         version: real.version || UNKNOWN,
-        other: other && createComponent({ ...other, ecosystem: 'npm' }),
+        other: other && createComponent({ ...other, ecosystem: 'npm', scope: pkg.dev ? 'dev' : 'required' }),
     };
 }
 
-function markDevDeps(devDeps, compByKey) {
-    for (const [name, spec] of Object.entries(devDeps)) {
-        const ver  = typeof spec === 'object' ? spec.version : spec;
-        const comp = compByKey.get(`${name}@${ver}`);
-        if (comp) comp.scope = 'dev';
+/**
+ * Mark the direct dev dependencies, except those that something shipped needs too.
+ * @param {(name: string, version: string) => string|undefined} purlOf
+ */
+function markDevDeps(importers, components, purlOf) {
+    const direct = (type) => Object.values(importers).flatMap((importer) => Object.entries(importer?.[type] || {}))
+        .map(([name, spec]) => purlOf(name, String(spec?.version ?? spec)));
+    const needs = new Map();   // purl → purls, for a package with several sets of peers too
+    for (const comp of components) {
+        if (!needs.has(comp.purl)) needs.set(comp.purl, []);
+        needs.get(comp.purl).push(comp.dependsOn);
+    }
+
+    const shipped = new Set([...direct('dependencies'), ...direct('optionalDependencies')]);
+    for (const purl of shipped) {   // the set grows as it goes
+        for (const dep of (needs.get(purl) || []).flat()) shipped.add(dep);
+    }
+    const dev = new Set(direct('devDependencies').filter((purl) => !shipped.has(purl)));
+    for (const comp of components) {
+        if (dev.has(comp.purl)) comp.scope = 'dev';
     }
 }
 

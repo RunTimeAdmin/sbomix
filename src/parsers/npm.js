@@ -54,13 +54,14 @@ function parseV3(data) {
         if (!version && !isInstalled) continue;
 
         if (byPath.has(path)) continue; // dedupe hoisted copies
-        if (other) others.push(createComponent({ ...other, ecosystem: 'npm' }));
+        const scope = pkg.dev ? 'dev' : (pkg.optional ? 'optional' : 'required');
+        if (other) others.push(createComponent({ ...other, ecosystem: 'npm', scope }));
 
         const comp = createComponent({
             name,
             version: version || UNKNOWN,
             ecosystem: 'npm',
-            scope: pkg.dev ? 'dev' : (pkg.optional ? 'optional' : 'required'),
+            scope,
             integrity: pkg.integrity || '',
             licenses: normLicense(pkg.license),
             description: pkg.description || '',
@@ -115,13 +116,14 @@ function walkV1(deps, out) {
         const childComps = [];
         if (pkg.dependencies) walkV1(pkg.dependencies, childComps);
         out.push(...childComps);
-        if (other) out.push(createComponent({ ...other, ecosystem: 'npm' }));
+        const scope = pkg.dev ? 'dev' : (pkg.optional ? 'optional' : 'required');
+        if (other) out.push(createComponent({ ...other, ecosystem: 'npm', scope }));
 
         const comp = createComponent({
             name: real.name,
             version: real.version || UNKNOWN,
             ecosystem: 'npm',
-            scope: pkg.dev ? 'dev' : (pkg.optional ? 'optional' : 'required'),
+            scope,
             integrity: pkg.integrity || '',
             licenses: normLicense(pkg.license),
             dependsOn: Object.keys(requires).map((r) => {

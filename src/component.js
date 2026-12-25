@@ -25,9 +25,11 @@ function makePurl(ecosystem, rawName, rawVersion) {
     switch (ecosystem) {
         case 'npm': {
             // scoped packages: @scope/name -> pkg:npm/%40scope%2Fname@version
-            const encoded = name.startsWith('@')
-                ? name.replace('@', '%40').replace('/', '%2F')
-                : name;
+            // A "%" in a name is encoded too, or "%40scope%2Fname" would have the same purl.
+            const text    = name.replace(/%/g, '%25');
+            const encoded = text.startsWith('@')
+                ? text.replace('@', '%40').replace('/', '%2F')
+                : text;
             return `pkg:npm/${encoded}@${version}`;
         }
         case 'pypi':

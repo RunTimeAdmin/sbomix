@@ -271,7 +271,9 @@ function writeOutputs(result, outDir, opts = {}) {
     };
 }
 
-const SCOPES = ['required', 'optional', 'dev'];   // strongest first
+const SCOPES     = ['required', 'optional', 'dev'];   // strongest first
+const NOASSERT   = new Set(['NOASSERTION', 'UNKNOWN', null, undefined, '']);
+const hasLicense = (comp) => comp.licenses?.length > 0 && !NOASSERT.has(comp.licenses[0]);
 
 // One entry for each package, however many modules list it, or places in one lock file.
 // What one module only tests with, another can ship.
@@ -282,7 +284,7 @@ function mergeComponents(components) {
         const { first, dependsOn } = merged.get(comp.purl);
         if (SCOPES.indexOf(comp.scope) < SCOPES.indexOf(first.scope)) first.scope = comp.scope;
         if (!first.hashes.length) first.hashes = comp.hashes;
-        if (!first.licenses.length) first.licenses = comp.licenses;
+        if (!hasLicense(first) && hasLicense(comp)) first.licenses = comp.licenses;
         for (const purl of comp.dependsOn) dependsOn.add(purl);
     }
     return [...merged.values()].map(({ first, dependsOn }) => Object.assign(first, { dependsOn: [...dependsOn] }));
@@ -365,13 +367,12 @@ function computeQualityScore(components, lockFiles) {
     const libs = components.filter((c) => c.ecosystem !== 'container' && c.ecosystem !== 'ai');
     if (!libs.length) return 0;
 
-    const NOASSERT = new Set(['NOASSERTION', 'UNKNOWN', null, undefined, '']);
     let withPurl = 0, withHash = 0, withLicense = 0;
 
     for (const c of libs) {
         if (c.purl && !c.purl.includes('NOASSERTION')) withPurl++;
         if (c.hashes?.length) withHash++;
-        if (c.licenses?.length && !NOASSERT.has(c.licenses[0])) withLicense++;
+        if (hasLicense(c)) withLicense++;
     }
 
     const weakCount = lockFiles.filter((lf) => lf.type === 'requirements-txt').length;
