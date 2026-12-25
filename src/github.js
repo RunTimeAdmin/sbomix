@@ -159,11 +159,12 @@ function cloneRepo(target, opts = {}) {
         try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
         const stderr = (result.stderr || result.stdout || '').trim();
 
-        if (stderr.includes('not found') || stderr.includes('Repository not found')) {
-            throw new Error(`Repository not found: ${owner}/${repo}`);
-        }
+        // First, since git says "not found" for a missing repo too.
         if (stderr.includes('Remote branch') && stderr.includes('not found')) {
             throw new Error(`Ref '${ref}' not found in ${owner}/${repo}`);
+        }
+        if (stderr.includes('not found') || stderr.includes('Repository not found')) {
+            throw new Error(`Repository not found: ${owner}/${repo}`);
         }
         throw new Error(`git clone of ${owner}/${repo} failed:\n${gitErrorDetail(stderr)}`);
     }
@@ -216,11 +217,12 @@ async function cloneRepoAsync(target, opts = {}) {
         }
         if (err.code === 'ENOENT') throw new Error(GIT_MISSING_MSG);
         const msg = (err.stderr || err.stdout || err.message || '').trim();
-        if (msg.includes('not found') || msg.includes('Repository not found')) {
-            throw new Error(`Repository not found: ${owner}/${repo}`);
-        }
+        // First, since git says "not found" for a missing repo too.
         if (msg.includes('Remote branch') && msg.includes('not found')) {
             throw new Error(`Ref '${ref}' not found in ${owner}/${repo}`);
+        }
+        if (msg.includes('not found') || msg.includes('Repository not found')) {
+            throw new Error(`Repository not found: ${owner}/${repo}`);
         }
         if (err.killed || err.signal === 'SIGTERM') {
             throw new Error('Scan timed out — repository may be too large. Use the CLI for large repos.');

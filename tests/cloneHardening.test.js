@@ -88,12 +88,13 @@ describe('cloneRepo and cloneRepoAsync hand git the hardened arguments', {
         const bin = path.join(tmp, 'bin');
         fs.mkdirSync(bin);
         log = path.join(tmp, 'git-args');
-        fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\nprintf '%s\\n' "$@" >> "${log}"\nexit 1\n`, { mode: 0o755 });
+        fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\nprintf '%s\\n' "$@" >> "${log}"\nprintf '%s\\n' "$FAKE_GIT_STDERR" >&2\nexit 1\n`, { mode: 0o755 });
         oldPath = process.env.PATH;
         process.env.PATH = `${bin}${path.delimiter}${oldPath}`;
     });
     after(() => {
         process.env.PATH = oldPath;
+        delete process.env.FAKE_GIT_STDERR;
         fs.rmSync(tmp, { recursive: true, force: true });
     });
 
@@ -120,5 +121,17 @@ describe('cloneRepo and cloneRepoAsync hand git the hardened arguments', {
         fs.rmSync(log, { force: true });
         assert.throws(() => cloneRepo({ owner: 'o', repo: 'r', ref: '--upload-pack=touch /tmp/x' }, { quiet: true }), /Invalid git ref/);
         assert.equal(fs.existsSync(log), false, 'git was spawned');
+    });
+
+    test('a missing branch and a missing repo get different errors', async () => {
+        const target = { owner: 'o', repo: 'r', ref: 'nope' };
+        for (const [stderr, message] of [
+            ['fatal: Remote branch nope not found in upstream origin', "Ref 'nope' not found in o/r"],
+            ["remote: Repository not found.\nfatal: repository 'https://github.com/o/r.git/' not found", 'Repository not found: o/r'],
+        ]) {
+            process.env.FAKE_GIT_STDERR = stderr;
+            assert.throws(() => cloneRepo(target, { quiet: true }), { message });
+            await assert.rejects(cloneRepoAsync(target), { message });
+        }
     });
 });
