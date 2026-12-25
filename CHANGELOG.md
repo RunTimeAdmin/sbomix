@@ -32,6 +32,8 @@ Changes to the sbomix CLI, the GitHub Action and the self-hosted API.
 - A GitHub folder URL such as `https://github.com/o/r/tree/main/src` scans the repository at `main` again. 2.2.0 took `main/src` for the branch name and failed. Branch names with slashes still work, with or without a folder after them.
 - Dockerfiles: `FROM base`, where `base` is an earlier build stage, is no longer reported as an unpinned image or listed in the SBOM.
 - GitHub scans (CLI and hosted): a branch or tag that doesn't exist is reported as "Ref 'x' not found in owner/repo". It used to say the repository was missing.
+- A package that several modules use, or that a `package-lock.json` has in several places, counts once in the summary, the vulnerability and critical counts, the license check and the CRA report. It was counted every time, so these numbers can go down. The SBOM files already listed it once.
+- A package that one module ships and another only tests with is no longer marked `excluded` or `optional` in the CycloneDX file. The first module read decided. Its dependencies now come from every module that has it.
 - Base-image CVEs are counted once per image. An image used by several build stages or Dockerfiles was counted each time, and two tags of the same image each showed the CVEs of both. The component total no longer repeats those images either. The SBOM files already listed each image once.
 
 ## 2.2.0 (2026-12-25)
