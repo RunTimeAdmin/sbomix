@@ -17,8 +17,8 @@
  *                   still produce a real Dilithium/SPHINCS+ signature.
  *
  * Recommended posture is HYBRID (NIST SP 800-208 / BSI migration guidance):
- * Ed25519 ⊕ ML-DSA-65 — a verifier accepts only if the classical signature is
- * valid AND the PQC signature is valid (or explicitly absent + acknowledged).
+ * Ed25519 ⊕ ML-DSA-65 — a verifier that passes requirePqc accepts only if both
+ * signatures are valid. Without it, a missing PQC signature is reported, not refused.
  * This protects against both a classical break and a future quantum break
  * without betting on either algorithm alone.
  *
@@ -97,11 +97,13 @@ function verifyNativePQC(bytes, sigB64, publicKeyPem) {
  * External PQC signer. SBOMIX_PQC_SIGN_CMD receives the canonical bytes on
  * stdin and must print a base64 signature on stdout. This is the escape hatch
  * for hosts on OpenSSL 3.0 that have liboqs/oqs-provider available as a CLI.
+ * Write it as a JSON array when the path or an argument has a space in it:
+ * ["C:\\Program Files\\oqs\\sign.exe", "--key", "my key.pem"]
  */
 function signExternalPQC(bytes) {
     const cmd = process.env.SBOMIX_PQC_SIGN_CMD;
     if (!cmd) throw new Error('SBOMIX_PQC_SIGN_CMD not configured');
-    const [bin, ...args] = cmd.split(' ');
+    const [bin, ...args] = cmd.trim().startsWith('[') ? JSON.parse(cmd) : cmd.trim().split(/\s+/);
     const out = execFileSync(bin, args, { input: bytes, maxBuffer: 1 << 20 });
     return out.toString('utf8').trim();
 }
@@ -165,13 +167,25 @@ function signDocument(doc, keys, opts = {}) {
 
 /**
  * Verify a JSF signature block against a document.
+ *
+ * `valid` needs the signer's public key from the caller. The key inside the
+ * signature proves nothing about who signed: anyone who changes the document can
+ * sign it again and embed their own. Without opts.publicKey the embedded key is
+ * still checked and reported as `classical`, but `valid` stays false.
+ *
+ * @param {object}  doc
+ * @param {object}  signature
+ * @param {object}  [opts]
+ * @param {string}  [opts.publicKey]     - the signer's Ed25519 public key PEM, obtained separately
+ * @param {string}  [opts.pqcPublicKey]  - the signer's PQC public key PEM, obtained separately
+ * @param {boolean} [opts.requirePqc=false] - refuse unless the PQC signature verifies too
  * @returns {{ valid: boolean, classical: boolean, pqc: 'valid'|'invalid'|'absent'|'unverifiable', reason?: string }}
  */
-function verifyDocument(doc, signature) {
+function verifyDocument(doc, signature, opts = {}) {
     const bytes = Buffer.from(canonicalize(doc), 'utf8');
 
-    const pub = signature.publicKey;
-    if (!pub) return { valid: false, classical: false, pqc: 'absent', reason: 'no embedded public key' };
+    const pub = opts.publicKey || signature.publicKey;
+    if (!pub) return { valid: false, classical: false, pqc: 'absent', reason: 'no public key' };
 
     let classical = false;
     try { classical = verifyClassical(bytes, signature.value, pub); }
@@ -181,19 +195,22 @@ function verifyDocument(doc, signature) {
     if (signature.pqc) {
         if (signature.pqc.status === 'unavailable') {
             pqc = 'absent';
-        } else if (signature.pqc.publicKey && NATIVE_PQC_ALG) {
+        } else if (opts.pqcPublicKey && NATIVE_PQC_ALG) {
             try {
-                pqc = verifyNativePQC(bytes, signature.pqc.value, signature.pqc.publicKey) ? 'valid' : 'invalid';
+                pqc = verifyNativePQC(bytes, signature.pqc.value, opts.pqcPublicKey) ? 'valid' : 'invalid';
             } catch { pqc = 'invalid'; }
         } else {
-            // PQC signature present but this host can't verify it (no key / no native alg)
+            // PQC signature present, but no key from the caller or no native alg here
             pqc = 'unverifiable';
         }
     }
 
-    // Hybrid acceptance: classical must hold; a present PQC sig must not be invalid.
-    const valid = classical && pqc !== 'invalid';
-    return { valid, classical, pqc };
+    let reason;
+    if (!classical)                                reason = 'signature does not match';
+    else if (!opts.publicKey)                      reason = 'no trusted public key given (opts.publicKey)';
+    else if (pqc === 'invalid')                    reason = 'PQC signature does not match';
+    else if (opts.requirePqc && pqc !== 'valid')   reason = `PQC signature required but ${pqc}`;
+    return { valid: !reason, classical, pqc, ...(reason ? { reason } : {}) };
 }
 
 module.exports = {
