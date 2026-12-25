@@ -10,6 +10,7 @@
  */
 
 const crypto = require('crypto');
+const { UNKNOWN } = require('../component');
 
 // Default to 1.6 for downstream ingestion safety — 1.6 already carries the full
 // ML-BOM (modelCard) capability. 1.7 is an explicit opt-in via meta.specVersion.
@@ -23,6 +24,7 @@ const SCHEMA_URL = (v) => `http://cyclonedx.org/schema/bom-${v}.schema.json`;
  * @param {string} meta.name     - component/repo being described
  * @param {string} meta.version  - version / tag
  * @param {string} [meta.author] - author name or org
+ * @param {boolean} [meta.incomplete] - packages are missing from `components`
  * @param {string} [meta.specVersion] - '1.6' (default) or '1.7'
  * @returns {object} parsed JSON object (call JSON.stringify to serialise)
  */
@@ -56,7 +58,8 @@ function generateCycloneDX(components, meta = {}) {
  * Completeness declaration (CycloneDX `compositions`) — Pillar 5.
  *
  * Declares how complete the BOM's knowledge is. Library deps from a lock file
- * are a `complete` graph. AI components are inherently `incomplete`: detection
+ * are a `complete` graph, unless one has no version, a file was skipped, or the
+ * file names only direct dependencies. AI components are inherently `incomplete`: detection
  * finds what is referenced locally, but a model's full training-data lineage
  * and runtime tool set cannot be proven from a static scan — declaring this
  * honestly is exactly what the spec's aggregate field is for.
@@ -64,13 +67,14 @@ function generateCycloneDX(components, meta = {}) {
 function buildCompositions(components, meta) {
     // The root component is carried via metadata.component, so it is not repeated
     // here; compositions only declare the completeness of the assembly graph.
-    void meta;
-    const libRefs = components.filter((c) => c.ecosystem !== 'ai').map((c) => c.purl);
+    const libs    = components.filter((c) => c.ecosystem !== 'ai');
+    const libRefs = libs.map((c) => c.purl);
     const aiRefs  = components.filter((c) => c.ecosystem === 'ai').map((c) => c.purl);
 
     const compositions = [];
     if (libRefs.length) {
-        compositions.push({ aggregate: 'complete', assemblies: libRefs });
+        const isIncomplete = meta.incomplete || libs.some((c) => c.version === UNKNOWN);
+        compositions.push({ aggregate: isIncomplete ? 'incomplete' : 'complete', assemblies: libRefs });
     }
     if (aiRefs.length) {
         // AI composition is incomplete: training data + agent tool scope are not
