@@ -356,11 +356,10 @@ function buildVulnerabilities(components) {
                 description: v.summary || '',
             };
 
-            if (v.cvss) {
+            if (v.severity && v.severity !== 'UNKNOWN') {
                 entry.ratings = [{
-                    score:    parseFloat(v.cvss) || null,
-                    severity: (v.severity || 'unknown').toLowerCase(),
-                    method:   'CVSSv3',
+                    severity: v.severity.toLowerCase(),
+                    ...(v.cvss !== null && { score: v.cvss, method: 'CVSSv3' }),
                 }];
             }
 

@@ -9,6 +9,7 @@ const { spawnSync } = require('node:child_process');
 const fs   = require('node:fs');
 const os   = require('node:os');
 const path = require('node:path');
+const { parseDockerfile } = require('../src/parsers/dockerfile');
 
 // Stands in for Docker Hub and OSV: tag 1 has two CVEs, tag 2 has one of its own.
 const FAKE_FETCH = `
@@ -17,6 +18,8 @@ const reply = (body) => ({ ok: true, status: 200, json: async () => body, text: 
 global.fetch = async (url, init = {}) => {
     const u = String(url);
     if (u.startsWith('https://auth.docker.io/')) return reply({ token: 't' });
+    if (u.includes('/v1/vulns/')) return reply(u.endsWith('0001')
+        ? { summary: 'bad', severity: [{ type: 'CVSS_V3', score: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H' }] } : {});
     if (u.startsWith('https://api.osv.dev/')) {
         const { queries } = JSON.parse(init.body);
         return reply({ results: queries.map((q) => ({ vulns: CVES[q.version].map((id) => ({ id })) })) });
@@ -57,16 +60,26 @@ function scan(...flags) {
 test('an image shared by stages and Dockerfiles is counted once', () => {
     const stats = JSON.parse(scan('--json'));
     assert.equal(stats.baseImageVulns, 3);
+    assert.equal(stats.baseImageCritical, 1);
     assert.equal(stats.totalComponents, 3, 'requests and two images');
+});
+
+test('a stage built on an earlier stage is not a Docker image', () => {
+    const file = path.join(tmp, 'Dockerfile');
+    fs.writeFileSync(file, 'FROM base\nFROM python:3.13 AS Base\nFROM --platform=linux/amd64 base AS build\nFROM build\nFROM node\n');
+    const { baseImages, findings, hasMultiStage } = parseDockerfile(file);
+    assert.deepEqual(baseImages.map((i) => i.raw), ['base', 'python:3.13', 'node'], 'line 1 comes before the stage, so it is an image');
+    assert.deepEqual(findings.filter((f) => f.rule === 'unpinned-base-image').map((f) => f.line), [1, 5]);
+    assert.equal(hasMultiStage, true);
 });
 
 test('each image line shows that image\'s own CVEs, even when two tags share a name', () => {
     // eslint-disable-next-line no-control-regex
     const out = scan().replace(/\x1b\[\d+m/g, '');
-    assert.deepEqual(out.match(/base: .*/g).map((l) => l.replace(/\s+/g, ' ').replace('⚠ ', '')), [
-        'base: example/app:1 · 2 CVEs',
+    assert.deepEqual(out.match(/base: .*/g).map((l) => l.replace(/\s+/g, ' ').replace(/[⚠✖] /, '')), [
+        'base: example/app:1 · 2 CVEs 1 CRITICAL',
         'base: example/app:2 · 1 CVEs',
-        'base: example/app:1 · 2 CVEs',
+        'base: example/app:1 · 2 CVEs 1 CRITICAL',
     ]);
     assert.match(out, /3 base-image CVEs/);
 });

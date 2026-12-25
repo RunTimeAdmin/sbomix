@@ -6,6 +6,11 @@ Changes to the sbomix CLI, the GitHub Action and the self-hosted API.
 
 ### Fixed
 
+- Vulnerabilities now have a severity. OSV's batch lookup returns advisory ids only, so the CLI, the Action and the hosted scanner rated every finding "unknown" and counted 0 critical, whatever was found. They now read each advisory for its score, CVE number, title and fix version. A finding is critical when its CVSS v3 score is 9.0 or more, when the advisory itself says so, or when the package is known malware. **Builds can start failing on this version:** the Action's `fail-on-critical` (on by default) and the CLI's exit code 1 now work when a package has a critical vulnerability. Set `fail-on-critical: false` to report without blocking.
+- One package name OSV refuses no longer hides the vulnerabilities of every other package in the scan. If some lookups still fail, the summary has `vulnDataIncomplete: true` and the Action shows a warning.
+- The CycloneDX file carries the severity and score of each vulnerability, so an SBOM pushed to the API has them too. The hosted service fills them in for vulnerabilities it already stored the next time the app is scanned.
+- A GitHub folder URL such as `https://github.com/o/r/tree/main/src` scans the repository at `main` again. 2.2.0 took `main/src` for the branch name and failed. Branch names with slashes still work, with or without a folder after them.
+- Dockerfiles: `FROM base`, where `base` is an earlier build stage, is no longer reported as an unpinned image or listed in the SBOM.
 - GitHub scans (CLI and hosted): a branch or tag that doesn't exist is reported as "Ref 'x' not found in owner/repo". It used to say the repository was missing.
 - Base-image CVEs are counted once per image. An image used by several build stages or Dockerfiles was counted each time, and two tags of the same image each showed the CVEs of both. The component total no longer repeats those images either. The SBOM files already listed each image once.
 

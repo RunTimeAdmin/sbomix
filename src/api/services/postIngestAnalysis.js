@@ -32,7 +32,7 @@ async function osvEnrichAsync(orgId, cdxComponents, purlToCompId, sbomId) {
                 osvId:        v.id,
                 cveId:        v.aliases?.find(a => a.startsWith('CVE-')) ?? null,
                 severity:     v.severity === 'UNKNOWN' ? null : v.severity,
-                cvssScore:    (v.cvss && !isNaN(parseFloat(v.cvss))) ? parseFloat(v.cvss) : null,
+                cvssScore:    v.cvss,
                 fixedVersion: v.fixedIn?.[0] ?? null,
                 title:        v.summary || null,
             });
@@ -47,7 +47,9 @@ async function osvEnrichAsync(orgId, cdxComponents, purlToCompId, sbomId) {
              FROM UNNEST($2::uuid[], $3::text[], $4::text[], $5::text[], $6::numeric[], $7::text[], $8::text[])
                   AS t(comp_id, osv_id, cve_id, severity, cvss_score, fixed_version, title)
              ON CONFLICT (component_id, osv_id) DO UPDATE
-               SET severity      = EXCLUDED.severity,
+               SET cve_id        = COALESCE(EXCLUDED.cve_id, vulnerabilities.cve_id),
+                   title         = COALESCE(EXCLUDED.title, vulnerabilities.title),
+                   severity      = COALESCE(EXCLUDED.severity, vulnerabilities.severity),
                    cvss_score    = COALESCE(EXCLUDED.cvss_score, vulnerabilities.cvss_score),
                    fixed_version = COALESCE(EXCLUDED.fixed_version, vulnerabilities.fixed_version),
                    last_checked  = NOW()`,

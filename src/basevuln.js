@@ -16,9 +16,10 @@
  * return null gracefully and the pipeline skips base-image CVE data.
  */
 
+const { queryIds, fetchDetails, toVuln } = require('./osv');
+
 const REGISTRY_AUTH = 'https://auth.docker.io/token';
 const REGISTRY_API  = 'https://registry-1.docker.io/v2';
-const OSV_BATCH_URL = 'https://api.osv.dev/v1/querybatch';
 const T             = 20_000; // per-request timeout ms
 
 // OSV ecosystem names for PURL types found in Docker SBOM attestations
@@ -213,74 +214,13 @@ function osvEcosystemFromPurl(purl) {
 // ── OSV query (same vuln object shape as src/osv.js) ─────────────────────────
 
 async function queryOSV(packages) {
-    const vulns = [];
-    for (let i = 0; i < packages.length; i += 500) {
-        const batch = packages.slice(i, i + 500);
-        const queries = batch.map((p) => ({
-            version: p.version,
-            package: { name: p.name, ecosystem: p.ecosystem },
-        }));
-        try {
-            const res = await fetch(OSV_BATCH_URL, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ queries }),
-                signal: AbortSignal.timeout(T),
-            });
-            if (!res.ok) continue;
-
-            const { results } = await res.json();
-            for (const result of (results ?? [])) {
-                for (const v of (result.vulns ?? [])) {
-                    vulns.push({
-                        id:       v.id,
-                        aliases:  v.aliases ?? [],
-                        summary:  v.summary ?? '',
-                        severity: extractSeverity(v),
-                        cvss:     extractCVSS(v),
-                        fixedIn:  extractFixes(v),
-                        url:      `https://osv.dev/vulnerability/${v.id}`,
-                    });
-                }
-            }
-        } catch {
-            continue;
-        }
-    }
-    // Deduplicate by ID
-    const seen = new Set();
-    return vulns.filter((v) => !seen.has(v.id) && seen.add(v.id));
-}
-
-function extractSeverity(vuln) {
-    const ratings = vuln.severity ?? [];
-    const v3 = ratings.find((s) => s.type === 'CVSS_V3');
-    const v2 = ratings.find((s) => s.type === 'CVSS_V2');
-    const s = v3 ?? v2;
-    if (!s) return vuln.database_specific?.severity?.toUpperCase() ?? 'UNKNOWN';
-    const score = parseFloat(s.score);
-    if (isNaN(score)) return 'UNKNOWN';
-    if (score >= 9.0) return 'CRITICAL';
-    if (score >= 7.0) return 'HIGH';
-    if (score >= 4.0) return 'MEDIUM';
-    return 'LOW';
-}
-
-function extractCVSS(vuln) {
-    const v3 = (vuln.severity ?? []).find((s) => s.type === 'CVSS_V3');
-    return v3?.score ?? null;
-}
-
-function extractFixes(vuln) {
-    const fixes = [];
-    for (const affected of (vuln.affected ?? [])) {
-        for (const range of (affected.ranges ?? [])) {
-            for (const event of (range.events ?? [])) {
-                if (event.fixed) fixes.push(event.fixed);
-            }
-        }
-    }
-    return [...new Set(fixes)];
+    const { ids } = await queryIds(packages.map((p) => ({
+        version: p.version,
+        package: { name: p.name, ecosystem: p.ecosystem },
+    })), T);
+    const unique  = [...new Set(ids.flat())];
+    const details = await fetchDetails(unique, T);
+    return unique.map((id) => toVuln(id, details.get(id)));
 }
 
 // ── Image name parsing ────────────────────────────────────────────────────────

@@ -257,6 +257,48 @@ test('ingest: repeated purls and repeated advisories are stored once instead of 
     }
 });
 
+test('ingest: a row stored without a severity gets one from OSV, and a push without ratings keeps it', async (t) => {
+    if (!dbAvailable) return t.skip('Postgres unavailable');
+    const { orgId } = await createTestOrg();
+    const { executeIngestTx } = require('../src/api/services/ingestService');
+    const { osvEnrichAsync } = require('../src/api/services/postIngestAnalysis');
+
+    const purl = 'pkg:npm/minimist@1.2.5';
+    const cyclonedx = {
+        bomFormat: 'CycloneDX', specVersion: '1.6', version: 1,
+        components: [{ type: 'library', name: 'minimist', version: '1.2.5', purl }],
+        vulnerabilities: [{ id: 'GHSA-sev-0001', affects: [{ ref: purl }] }],   // as the CLI sent them up to 2.2.0
+    };
+    const push = () => db.tx((client) => executeIngestTx(client, orgId, 'severity-app', {
+        version: '1', commit: null, branch: null, cyclonedx, spdx: null, aibom: null,
+        stats: { totalComponents: 1, vulnerabilities: 1, critical: 0, qualityScore: 0, ecosystems: ['npm'] },
+    }));
+    const row = async () => (await db.query(
+        'SELECT severity, cvss_score::float, cve_id, title, fixed_version FROM vulnerabilities WHERE org_id = $1', [orgId])).rows;
+    const full = [{ severity: 'CRITICAL', cvss_score: 9.8, cve_id: 'CVE-2021-44906', title: 'Prototype Pollution', fixed_version: '1.2.6' }];
+
+    const { sbomId, purlToCompId } = await push();
+    assert.deepStrictEqual(await row(), [{ severity: null, cvss_score: null, cve_id: null, title: null, fixed_version: null }]);
+
+    const realFetch = global.fetch;
+    global.fetch = async (url) => ({ ok: true, json: async () => (String(url).endsWith('/querybatch')
+        ? { results: [{ vulns: [{ id: 'GHSA-sev-0001' }] }] }
+        : { aliases: ['CVE-2021-44906'], summary: 'Prototype Pollution',
+            severity: [{ type: 'CVSS_V3', score: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H' }],
+            affected: [{ package: { name: 'minimist', ecosystem: 'npm' }, ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '1.2.6' }] }] }] }) });
+    try {
+        await osvEnrichAsync(orgId, cyclonedx.components, purlToCompId, sbomId);
+    } finally {
+        global.fetch = realFetch;
+    }
+    assert.deepStrictEqual(await row(), full);
+    const { rows: [sbom] } = await db.query('SELECT critical_count FROM sboms WHERE id = $1', [sbomId]);
+    assert.strictEqual(sbom.critical_count, 1);
+
+    await push();
+    assert.deepStrictEqual(await row(), full, 'a later push from an old CLI does not erase it');
+});
+
 test('ingest: AI summary columns come from the AI-BOM, not from client stats', async (t) => {
     if (!dbAvailable) return t.skip('Postgres unavailable');
     const { orgId } = await createTestOrg();
@@ -366,6 +408,38 @@ test('ingest route: a repeated purl is a 201, and the response reports what was 
             'SELECT component_count, vulnerability_count, critical_count FROM sboms WHERE id = $1', [body.sbomId]);
         assert.deepStrictEqual({ ...s }, { component_count: 3, vulnerability_count: 3, critical_count: 1 });
     } finally {
+        server.close();
+    }
+});
+
+test('ingest route: an SBOM that lists vulnerabilities without ratings is rated from OSV', async (t) => {
+    if (!dbAvailable) return t.skip('Postgres unavailable');
+    const { apiKey } = await createTestOrg();
+    const { server, base } = await routeServer(require('../src/api/routes/ingest'));
+    const purl = 'pkg:npm/minimist@1.2.5';
+    const realFetch = global.fetch;
+    global.fetch = async (url, init) => {
+        const u = String(url);
+        if (!u.startsWith('https://api.osv.dev/')) return realFetch(url, init);
+        return { ok: true, json: async () => (u.endsWith('/querybatch')
+            ? { results: [{ vulns: [{ id: 'GHSA-unrated-1' }] }] }
+            : { severity: [{ type: 'CVSS_V3', score: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H' }] }) };
+    };
+    try {
+        const { status, body } = await getJson(base, apiKey, '/api/v1/ingest', { method: 'POST', body: JSON.stringify({
+            app: 'unrated-app', version: '1.0',
+            cyclonedx: { ...EMPTY_CDX,
+                components: [{ type: 'library', name: 'minimist', version: '1.2.5', purl }],
+                vulnerabilities: [{ id: 'GHSA-unrated-1', affects: [{ ref: purl }] }] },
+            stats: { totalComponents: 1 },
+        }) });
+        assert.strictEqual(status, 201);
+        // The rating happens after the response.
+        const critical = async () => (await db.query('SELECT critical_count FROM sboms WHERE id = $1', [body.sbomId])).rows[0].critical_count;
+        for (let i = 0; i < 50 && await critical() === 0; i++) await new Promise((r) => setTimeout(r, 40));
+        assert.strictEqual(await critical(), 1);
+    } finally {
+        global.fetch = realFetch;
         server.close();
     }
 });

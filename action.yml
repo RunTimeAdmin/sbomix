@@ -283,6 +283,9 @@ runs:
       if: inputs.fail-on-critical == 'true'
       shell: bash
       run: |
+        if [ "$(jq -r '.vulnDataIncomplete' /tmp/sbomix-summary.json)" = "true" ]; then
+          echo "::warning title=SBOMix::Some vulnerability lookups failed, so a critical vulnerability may be missing from this result. See the scan step's log."
+        fi
         CRITICAL=$(jq -r '.critical' /tmp/sbomix-summary.json)
         if [ "$CRITICAL" -gt "0" ]; then
           echo "::error title=SBOMix::$CRITICAL critical vulnerabilities block this merge. Review the SBOM artifact."
