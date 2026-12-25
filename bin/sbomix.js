@@ -355,8 +355,7 @@ async function runScan(source, opts) {
                             shownBase.add(img.raw);
 
                             const imgVulns = result.components
-                                .filter((c) => c.ecosystem === 'container' && c.name === img.name)
-                                .flatMap((c) => c.vulnerabilities || []);
+                                .find((c) => c.baseImage === img.raw)?.vulnerabilities || [];
 
                             if (imgVulns.length === 0) {
                                 console.log(dim(`  base: ${img.raw}  ·  no CVE data`));

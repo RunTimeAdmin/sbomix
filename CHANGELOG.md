@@ -2,6 +2,13 @@
 
 Changes to the sbomix CLI, the GitHub Action and the self-hosted API.
 
+## Unreleased
+
+### Fixed
+
+- GitHub scans (CLI and hosted): a branch or tag that doesn't exist is reported as "Ref 'x' not found in owner/repo". It used to say the repository was missing.
+- Base-image CVEs are counted once per image. An image used by several build stages or Dockerfiles was counted each time, and two tags of the same image each showed the CVEs of both. The component total no longer repeats those images either. The SBOM files already listed each image once.
+
 ## 2.2.0 (2026-12-25)
 
 ### Changed

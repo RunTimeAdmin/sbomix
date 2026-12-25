@@ -138,8 +138,12 @@ async function generateFromDirectory(dir, opts = {}) {
 
     // 3b. Add container base images after enrichment — keeps them out of OSV/license
     //     lookups and the quality score calculation.
+    //     One per image, however many build stages or Dockerfiles use it.
+    const seenImages = new Set();
     for (const audit of dockerfileAudit) {
         for (const img of audit.baseImages) {
+            if (seenImages.has(img.raw)) continue;
+            seenImages.add(img.raw);
             const comp = makeContainerComponent(img);
             comp.vulnerabilities = baseVulnMap.get(img.raw) || [];
             allComponents.push(comp);
@@ -306,6 +310,7 @@ function makeContainerComponent(img) {
         name: img.name,
         version,
         ecosystem: 'container',
+        baseImage: img.raw,
         purl,
         scope: 'required',
         licenses: [],
