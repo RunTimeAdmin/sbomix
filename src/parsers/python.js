@@ -10,7 +10,7 @@
 
 const fs = require('fs');
 const { parse: parseToml } = require('smol-toml');
-const { createComponent, makePurl } = require('../component');
+const { createComponent, unreadPart, makePurl, UNKNOWN } = require('../component');
 
 // ── poetry.lock ───────────────────────────────────────────────────────────────
 
@@ -50,6 +50,9 @@ function parsePoetryLock(filePath) {
     });
 }
 
+// A folder of the project itself, like "." or "../lib[dev]", and not an archive in one.
+const isOwnFolder = (target) => /^(?:file:)?\.{1,2}(?:$|[\\/[])/.test(target) && !/\.(?:whl|zip|tar|tgz)\b/i.test(target);
+
 // ── Pipfile.lock ──────────────────────────────────────────────────────────────
 
 function parsePipfileLock(filePath) {
@@ -60,8 +63,8 @@ function parsePipfileLock(filePath) {
     for (const [scope, pkgs] of [['required', data.default || {}], ['dev', data.develop || {}]]) {
         for (const [name, info] of Object.entries(pkgs)) {
             if (name === '_meta') continue;
-            const version = (info.version || '').replace(/^==/, '');
-            if (!version) continue;
+            if (!info.version && isOwnFolder(info.path || '')) continue;
+            const version = /^={2,3}([\w.+!-]+)$/.exec(info.version)?.[1] || UNKNOWN;
 
             const hashes = (info.hashes || []).map((h) => {
                 const m = h.match(/^(sha\d+):(.+)$/i);
@@ -91,23 +94,59 @@ function parseRequirementsTxt(filePath) {
 
     const raw = fs.readFileSync(filePath, 'utf8');
     const components = [];
+    let isIncomplete = /[^\P{Cc}\s]/u.test(raw);   // control characters: not text, or not UTF-8
 
-    for (const line of raw.split('\n')) {
-        const trimmed = line.trim();
-        if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('-')) continue;
+    for (const line of requirementLines(raw)) {
+        if (PIP_OPTION.test(line) && !/\s-(?:[re]|-requirement|-editable)/.test(line)) continue;
+        const target = line.replace(/^(?:-e|--editable)[\s=]*/, '');
+        if (!target || isOwnFolder(target)) continue;
 
-        // Handle: name==version, name>=version (best effort: take first version)
-        const m = trimmed.match(/^([A-Za-z0-9_.\-[\]]+)\s*[=~><!\s]+\s*([0-9][0-9a-zA-Z.\-*+!]*).*$/);
-        if (!m) continue;
-
-        components.push(createComponent({
-            name: m[1].split('[')[0], // strip extras like [security]
-            version: m[2],
-            ecosystem: 'pypi',
-        }));
+        const pkg = parseRequirement(target);
+        if (pkg) components.push(createComponent({ ...pkg, ecosystem: 'pypi' }));
+        else isIncomplete = true;   // "-r other.txt", or a line pip wouldn't take either
     }
 
+    if (isIncomplete) components.push(unreadPart('pypi'));
     return components;
+}
+
+// Options that don't name a package to install.
+const PIP_OPTION = /^-(?:[icf]|-(?:index-url|extra-index-url|no-index|constraint|find-links|no-binary|only-binary|prefer-binary|require-hashes|pre|trusted-host|use-feature)\b)/;
+
+// The lines as pip reads them: one that ends in "\" goes on in the next, "#" starts a comment.
+function requirementLines(text) {
+    const lines = [];
+    let start = '';
+    for (const line of text.split(/\r\n|[\n\r\v\f\u2028\u2029]/)) {
+        const isComment = /^\s*#/.test(line);
+        if (line.endsWith('\\') && !isComment) {
+            start += line.slice(0, -1);
+            continue;
+        }
+        lines.push(start + (isComment ? ` ${line}` : line));
+        start = '';
+    }
+    return [...lines, start].map((line) => line.split(/(?:^|\s)#/, 1)[0].trim()).filter(Boolean);
+}
+
+/**
+ * "name[extra]==1.2.3; marker", "name @ link" or a link with "#egg=name". Only "==" says
+ * what gets installed: "<5.4" is anything but 5.4.
+ * @returns {{ name: string, version: string } | null} null: not a requirement
+ */
+function parseRequirement(text) {
+    const [, name, rest] = /^(\w[\w.-]*)(?:\s*\[[^\]]*\])?(.*)$/s.exec(text) || [];
+    if (!name) return null;
+    if (/^\s*@/.test(rest)) return { name, version: UNKNOWN };
+
+    const specs = rest.split(/;|\s-/, 1)[0].replace(/[\s()]/g, '').split(',').filter(Boolean);
+    if (!specs.every((spec) => /^(?:[~!<>]=|={1,3}|[<>])[\w.*+!=-]+$/.test(spec))) {
+        const egg = text.includes('://') && /[#&]egg=(\w[\w.-]*)/.exec(text);
+        return egg ? { name: egg[1], version: UNKNOWN } : null;
+    }
+    // conda writes "name=1.2.3=build"
+    const pin = specs.map((spec) => /^={1,3}([\w.+!-]+)(?:=.*)?$/.exec(spec)).find(Boolean);
+    return { name, version: pin ? pin[1] : UNKNOWN };
 }
 
 module.exports = { parsePoetryLock, parsePipfileLock, parseRequirementsTxt };

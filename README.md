@@ -199,7 +199,7 @@ Syft and Trivy run via Docker in this benchmark, adding ~3–5s of startup overh
 Produces fully-spec-compliant CycloneDX 1.6 and SPDX 2.3 with all CISA 2025 minimum elements: component name, version, supplier, purl, cryptographic hashes, license identifiers, dependency relationships, author, timestamp, and tool metadata.
 
 ### Vulnerability Enrichment
-npm, PyPI, crates.io, Go, Maven, NuGet, RubyGems, Packagist, pub.dev and Swift packages are checked against the [OSV database](https://osv.dev). Severity, CVSS score, and fix version are included in the SBOM output. A package without an exact version (a range, a branch, a git URL) can't be checked; the scan prints how many it listed and sets `vulnDataIncomplete` in the `--json` summary. A lock file the scan skips sets it too. Unpinned lines in `requirements.txt` and Maven versions set by a parent POM are left out of the SBOM, so they aren't checked or counted.
+npm, PyPI, crates.io, Go, Maven, NuGet, RubyGems, Packagist, pub.dev and Swift packages are checked against the [OSV database](https://osv.dev). Severity, CVSS score, and fix version are included in the SBOM output. A package without an exact version (a range, a branch, a git URL) can't be checked; the scan prints how many it listed and sets `vulnDataIncomplete` in the `--json` summary. A lock file the scan skips sets it too. Unpinned lines in `requirements.txt`, Maven versions set by a parent POM and Swift packages pinned to a branch are listed with version `unknown`. If part of a lock file can't be read (a merge conflict, or a `requirements.txt` that includes another file with `-r`), the SBOM has one package named `unknown` for it.
 
 ### License Compliance
 ```bash
@@ -533,13 +533,13 @@ When `api-url` and `api-key` are set, SBOMs are automatically pushed to your SBO
 | Ecosystem | Lock File | Transitives | Notes |
 |-----------|-----------|-------------|-------|
 | **npm** | `package-lock.json` v1/v2/v3 | ✅ Full graph | Hoisting-aware resolver |
-| **npm** | `pnpm-lock.yaml` v6/v9 | ✅ Full graph | Peer suffix handling |
+| **npm** | `pnpm-lock.yaml` v5/v6/v9 | ✅ Full graph | Peer suffix handling |
 | **npm** | `yarn.lock` v1 | ✅ Full graph | |
 | **Python** | `poetry.lock` | ✅ Full graph | |
 | **Python** | `Pipfile.lock` | ✅ Full graph | |
-| **Python** | `requirements.txt` | ⚠️ Direct only | Warns on missing transitives |
+| **Python** | `requirements.txt` | ⚠️ Direct only | Warns on missing transitives. Versions need `==` |
 | **Rust** | `Cargo.lock` | ✅ Full graph | SHA-256 checksums |
-| **Go** | `go.mod` + `go.sum` | ✅ Full graph | Direct/indirect detection |
+| **Go** | `go.mod` + `go.sum` | ✅ All modules, no graph | Follows `replace`. Before Go 1.17, indirect modules come from `go.sum` |
 | **Java** | `pom.xml` | ✅ declared deps; `mvn` transitives with `--resolve-maven` | Resolves `${property}` vars |
 | **Java** | `gradle.lockfile` | ✅ Full graph | Requires `--write-locks` |
 | **.NET** | `packages.lock.json` | ✅ Full graph | SHA-512 hashes |
@@ -586,8 +586,8 @@ Diff options:
 
 | Code | Meaning |
 |------|---------|
-| `0` | Success |
-| `1` | Critical vulnerabilities found, or forbidden license detected (`--license-check`) |
+| `0` | Success. A scan with `--json` also exits 0 when it finds critical vulnerabilities or forbidden licenses: check `critical` and `licenseCompliance` in the summary |
+| `1` | Critical vulnerabilities found, or forbidden license detected (`--license-check`). For `sbomix diff`: new vulnerabilities |
 | `2` | Fatal error: no lock files, clone failed, or unrecoverable parse error |
 
 ---
@@ -745,7 +745,7 @@ sbomix/
 │   ├── basevuln.js         Base image CVE lookup via Docker SBOM attestations (OCI + OSV)
 │   ├── parsers/
 │   │   ├── npm.js          package-lock.json v1/v2/v3, yarn.lock
-│   │   ├── pnpm.js         pnpm-lock.yaml v6/v9
+│   │   ├── pnpm.js         pnpm-lock.yaml v5/v6/v9
 │   │   ├── python.js       poetry.lock, Pipfile.lock, requirements.txt
 │   │   ├── cargo.js        Cargo.lock
 │   │   ├── golang.js       go.mod + go.sum

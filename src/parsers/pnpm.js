@@ -2,23 +2,22 @@
 
 const fs = require('fs');
 const yaml = require('yaml');
-const { createComponent, parseIntegritySRI, UNKNOWN } = require('../component');
+const { createComponent, unreadPart, parseIntegritySRI, UNKNOWN } = require('../component');
+const { installed, PACKAGE_NAME } = require('./npm');
 
 /**
  * Parse pnpm-lock.yaml
- * Supports lockfileVersion 5.x, 6.x (pnpm 7-8), and 9.x (pnpm 9+)
+ * Supports lockfileVersion 5.x (pnpm 3-7), 6.x (pnpm 8), and 9.x (pnpm 9+)
  */
 function parsePnpmLock(filePath) {
-    const docs = yaml.parseAllDocuments(fs.readFileSync(filePath, 'utf8'));
+    const docs = yaml.parseAllDocuments(fs.readFileSync(filePath, 'utf8'), { logLevel: 'error' });
     const data = mergeDocs(docs);
     const ver  = String(data.lockfileVersion || '6');
     const major = parseInt(ver.split('.')[0], 10);
 
-    const components = major >= 9 ? parsePnpmV9(data) : parsePnpmV6(data);
+    const components = major >= 9 ? parsePnpmV9(data) : parsePnpmV6(data, major < 6);
     // With an error in the YAML (merge conflict markers, say) packages can be missing.
-    if (docs.some((d) => d.errors.length)) {
-        components.push(createComponent({ name: UNKNOWN, version: UNKNOWN, ecosystem: 'npm' }));
-    }
+    if (docs.some((d) => d.errors.length)) components.push(unreadPart('npm'));
     return components;
 }
 
@@ -55,12 +54,15 @@ function parsePnpmV9(data) {
     const snapshots  = data.snapshots  || {};
     const importers  = data.importers  || { '.': data };
     const components = [];
+    const others     = [];
     const purlMap    = {};   // "name@version" → purl
 
     // First pass: build components from packages map
     for (const [key, pkg] of Object.entries(packages)) {
-        const { name, version } = splitKey(key);
-        if (!name || !version) continue;
+        const id = splitKey(key);
+        if (/[/:]/.test(id.version)) id.version = undefined;   // a link, not a version
+        const { name, version, other } = fromTarball(id, pkg);
+        if (other) others.push(other);
 
         const integrity = pkg.resolution?.integrity;
         const hashes    = integrity ? parseIntegritySRI(integrity) : [];
@@ -95,24 +97,25 @@ function parsePnpmV9(data) {
         markDevDeps(importer.devDependencies || {}, compByKey);
     }
 
-    return components;
+    return [...components, ...others];
 }
 
-// ── v6 format (pnpm 7-8) ───────────────────────────────────────────────────
-// packages: /name@version → resolution + dependencies (version strings)
+// ── v6 format (pnpm 8) and v5 (pnpm 3-7) ───────────────────────────────────
+// packages: /name@version → resolution + dependencies (version strings), in v5 /name/version
 // dependencies / devDependencies at root for direct deps
-function parsePnpmV6(data) {
+function parsePnpmV6(data, isV5) {
     const packages   = data.packages || {};
     const components = [];
+    const others     = [];
     const purlMap    = {};   // "/name@version" → purl
 
     // First pass: build all components
     for (const [key, value] of Object.entries(packages)) {
         const pkg = value || {};
         // Strip leading "/" from key
-        const stripped = key.startsWith('/') ? key.slice(1) : key;
-        const { name, version } = pkg.name ? splitNamed(stripped, pkg) : splitKey(stripped);
-        if (!name || !version) continue;
+        const stripped = (isV5 ? fromV5Key(key) : key).replace(/^\//, '');
+        const { name, version, other } = fromTarball(pkg.name ? splitNamed(stripped, pkg) : splitKey(stripped), pkg);
+        if (other) others.push(other);
 
         const integrity = pkg.resolution?.integrity;
         const hashes    = integrity ? parseIntegritySRI(integrity) : [];
@@ -127,7 +130,7 @@ function parsePnpmV6(data) {
         // Store raw dep refs for resolution in second pass
         if (pkg.dependencies) {
             comp._depRefs = Object.entries(pkg.dependencies).filter(([, v]) => typeof v === 'string').map(
-                ([n, v]) => (v.startsWith('/') ? v : `/${n}@${v}`)
+                ([n, v]) => (v.startsWith('/') ? v : `/${n}${isV5 ? '/' : '@'}${v}`)
             );
         }
 
@@ -154,7 +157,7 @@ function parsePnpmV6(data) {
         markDevDeps(data.devDependencies || {}, compByKeyV6);
     }
 
-    return components;
+    return [...components, ...others];
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────
@@ -186,6 +189,24 @@ function splitNamed(key, pkg) {
     const inKey   = /^(?:[^@]*\/)?((?:@[^/@]+\/)?[^/@]+@[^/@]+)$/.exec(bare);
     const isSame  = inKey ? inKey[1] === `${name}@${version}` : !/.@/s.test(bare);
     return { name, version: isSame ? version : UNKNOWN };
+}
+
+// "/@scope/name/1.2.3_react@17.0.2" → "/@scope/name@1.2.3", the key pnpm 8 uses. The peers
+// come after a "/" in the oldest files. Other keys are links.
+function fromV5Key(key) {
+    return key.replace(/^([^/]*\/(?:@[^/]+\/)?[^/]+)\/(\d+\.\d+\.\d+[^/_]*)(?:[/_].*)?$/s, '$1@$2');
+}
+
+// pnpm installs the tarball if the entry has one. `other` is the package the entry
+// names, if that is not the same. A key without a package name in it is a link.
+function fromTarball(id, pkg) {
+    const entry = PACKAGE_NAME.test(id.name) ? id : { name: UNKNOWN, version: UNKNOWN };
+    const [real, other] = installed({ ...entry, resolved: pkg.resolution?.tarball });
+    return {
+        name: real.name,
+        version: real.version || UNKNOWN,
+        other: other && createComponent({ ...other, ecosystem: 'npm' }),
+    };
 }
 
 function markDevDeps(devDeps, compByKey) {

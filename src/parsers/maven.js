@@ -2,11 +2,12 @@
 
 const fs   = require('fs');
 const path = require('path');
-const { XMLParser }     = require('fast-xml-parser');
+const { XMLParser, XMLValidator } = require('fast-xml-parser');
 const { spawnSync }     = require('child_process');
-const { createComponent } = require('../component');
+const { createComponent, unreadPart, UNKNOWN } = require('../component');
 
-const PARSER = new XMLParser({ ignoreAttributes: false, isArray: (name) => name === 'dependency' });
+// Values stay text: read as a number, version 2.10 is 2.1.
+const PARSER = new XMLParser({ ignoreAttributes: false, parseTagValue: false, isArray: (name) => name === 'dependency' });
 
 /**
  * Parse a Maven pom.xml.
@@ -24,12 +25,15 @@ const PARSER = new XMLParser({ ignoreAttributes: false, isArray: (name) => name 
 function parsePomXml(filePath, opts = {}) {
     const xml  = fs.readFileSync(filePath, 'utf8');
     const doc  = PARSER.parse(xml);
-    const proj = doc.project || {};
+    if (!doc.project) throw new Error('not a pom.xml');
+    const proj = doc.project;
 
     // Resolve property variables like ${spring.version}
     const props = buildProperties(proj);
 
     const directDeps = parseDeclaredDeps(proj, props);
+    // Broken XML, such as a merge conflict, is read as far as possible.
+    if (XMLValidator.validate(xml) !== true) directDeps.push(unreadPart('maven'));
 
     if (opts.resolveMaven === true) {
         const mvnResult = tryMvnDependencyList(path.dirname(filePath));
@@ -61,8 +65,11 @@ function buildProperties(proj) {
 
     // Parent version as fallback
     if (proj.parent?.version) props['project.parent.version'] = proj.parent.version;
-    if (proj.version)         props['project.version']        = String(proj.version);
-    if (proj.groupId)         props['project.groupId']        = proj.groupId;
+    // A module takes these from its parent if it has none of its own.
+    const version = proj.version || proj.parent?.version;
+    const groupId = proj.groupId || proj.parent?.groupId;
+    if (version)              props['project.version']        = version;
+    if (groupId)              props['project.groupId']        = groupId;
 
     // <properties> block
     const raw = proj.properties || {};
@@ -100,7 +107,12 @@ function parseDeclaredDeps(proj, props) {
             version   = mgmt[key] || version;
         }
 
-        if (!groupId || !artifactId || !version || version.startsWith('${')) continue;
+        if (!groupId || !artifactId) {
+            components.push(unreadPart('maven'));
+            continue;
+        }
+        // Set by a parent POM or an imported BOM, which aren't in this file.
+        if (!version || `${groupId}${artifactId}${version}`.includes('${')) version = UNKNOWN;
 
         const isDev = scope === 'test' || scope === 'provided';
 
@@ -147,14 +159,16 @@ function tryMvnDependencyList(projectDir) {
 }
 
 /**
- * Parse `mvn dependency:list` output and merge with known direct deps.
+ * Parse `mvn dependency:list` output and merge with known direct deps. Maven knows the
+ * versions that are not in pom.xml.
  *
  * Line format:
  *   [INFO]    groupId:artifactId:type:version:scope
  */
 function mergeMvnOutput(stdout, directDeps) {
     const directPurls = new Set(directDeps.map(c => c.purl));
-    const components  = [...directDeps];
+    const components  = [];
+    const resolved    = new Set();
 
     const pattern = /^\[INFO\]\s+([^:]+):([^:]+):[^:]+:([^:]+):(\w+)\s*$/;
 
@@ -173,12 +187,13 @@ function mergeMvnOutput(stdout, directDeps) {
             scope:     isdev ? 'dev' : 'required',
         });
 
+        resolved.add(comp.name);
         if (directPurls.has(comp.purl)) continue;
 
         components.push(comp);
     }
 
-    return components;
+    return [...directDeps.filter((c) => c.version !== UNKNOWN || !resolved.has(c.name)), ...components];
 }
 
 module.exports = { parsePomXml };

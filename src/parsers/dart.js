@@ -2,7 +2,7 @@
 
 const fs   = require('fs');
 const yaml = require('yaml');
-const { createComponent } = require('../component');
+const { createComponent, UNKNOWN } = require('../component');
 
 /**
  * Parse pubspec.lock (Dart / Flutter).
@@ -32,16 +32,15 @@ const { createComponent } = require('../component');
  * included without a dependsOn list.
  */
 function parsePubspecLock(filePath) {
-    const data     = yaml.parse(fs.readFileSync(filePath, 'utf8'));
+    const data     = yaml.parse(fs.readFileSync(filePath, 'utf8'), { logLevel: 'error' });
     const packages = data?.packages || {};
     const components = [];
 
     for (const [name, info] of Object.entries(packages)) {
         if (info.source === 'sdk') continue;      // skip Flutter/Dart SDK
-        if (info.source !== 'hosted') continue;   // skip git/path sources
+        if (info.source === 'path') continue;     // a folder next to the project
 
-        const version = info.version;
-        if (!version) continue;
+        const version = info.version || UNKNOWN;
 
         const dep   = String(info.dependency || '');
         const isDev = dep.includes('dev');

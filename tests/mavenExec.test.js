@@ -85,6 +85,19 @@ describe('maven: mvn runs only on request', { skip: !POSIX && 'needs a POSIX she
         assert.equal(mvnRan(), true);
     });
 
+    test('a version that only Maven knows replaces the unknown one', () => {
+        const mvn = path.join(tmp, 'bin', 'mvn'), script = fs.readFileSync(mvn), other = path.join(tmp, 'other.xml');
+        fs.writeFileSync(other, POM.replace('</dependencies>', ['a', 'b'].map((id) => `<dependency><groupId>g</groupId><artifactId>${id}</artifactId></dependency>`).join('') + '</dependencies>'));
+        const list = (opts) => parsePomXml(other, opts).map((c) => `${c.name}@${c.version}`);
+        try {
+            fs.writeFileSync(mvn, '#!/bin/sh\necho "[INFO]    org.slf4j:slf4j-api:jar:2.0.9:compile"\necho "[INFO]    g:a:jar:1.10:compile"\n');
+            assert.deepEqual(list(), ['org.slf4j/slf4j-api@2.0.9', 'g/a@unknown', 'g/b@unknown']);
+            assert.deepEqual(list({ resolveMaven: true }), ['org.slf4j/slf4j-api@2.0.9', 'g/b@unknown', 'g/a@1.10']);
+        } finally {
+            fs.writeFileSync(mvn, script);
+        }
+    });
+
     test('resolveMaven reaches the parser through a full scan', async () => {
         reset();
         await generateFromDirectory(projDir, { vulns: false, licenses: false, docker: false, aibom: false, resolveMaven: true });
