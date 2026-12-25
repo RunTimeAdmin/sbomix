@@ -36,7 +36,7 @@ function parseSwiftPackageResolved(filePath) {
     for (const pin of pins) {
         const identity = pin.identity || pin.package;
         const location = pin.location || pin.repositoryURL || '';
-        let version    = pin.state?.version || UNKNOWN;
+        const version  = pin.state?.version || UNKNOWN;
 
         // Build a host-qualified name from the repo URL: "github.com/apple/swift-algorithms"
         let name = identity;
@@ -46,8 +46,7 @@ function parseSwiftPackageResolved(filePath) {
             const repo = url.pathname.replace(/^\//, '').replace(/\.git$/, '');
             name = `${url.hostname}/${repo}`;
         } catch {
-            // A folder, or a registry id. Vulnerabilities are listed by repository address.
-            version = UNKNOWN;
+            // A folder, or a package from a registry ("mona.LinkedList")
         }
 
         const comp = createComponent({
