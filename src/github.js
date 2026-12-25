@@ -54,7 +54,11 @@ function parseGitHubTarget(str) {
         const ref = parts[2] === 'tree' ? parts.slice(3).join('/')
                   : parts[2] === 'blob' ? parts[3] : undefined;
         if (!validNames(owner, repo)) return null;
-        return { owner, repo, ref: ref || undefined };
+        const target = { owner, repo, ref: ref || undefined };
+        // tree/main/src is a folder on main, tree/feature/login is a branch. Only the
+        // repo's own refs can tell, so the clone looks them up (resolveRef).
+        if (parts[2] === 'tree' && ref.includes('/')) target.refOrFolder = true;
+        return target;
     }
 
     // owner/repo[@ref] shorthand
@@ -68,9 +72,30 @@ function parseGitHubTarget(str) {
 // "@ref" would land in the repo name. A ref given on its own wins.
 function scanTarget(repo, ref) {
     const target = parseGitHubTarget(repo);
-    if (target && ref) target.ref = ref;
+    if (target && ref) {
+        target.ref = ref;
+        delete target.refOrFolder;
+    }
     return target;
 }
+
+/**
+ * The branch or tag in a "<ref>/<folder>" path: the longest leading part that the
+ * repo has. The path itself when nothing matches, so git's error names all of it.
+ *
+ * @param {string} lsRemote  output of git ls-remote --heads --tags
+ * @param {string} refPath
+ */
+function resolveRef(lsRemote, refPath) {
+    const refs = new Set(String(lsRemote).split('\n').map((l) => l.split('\t')[1]?.replace(/^refs\/(heads|tags)\//, '')));
+    for (let ref = refPath; ref; ref = ref.slice(0, Math.max(ref.lastIndexOf('/'), 0))) {
+        if (refs.has(ref)) return ref;
+    }
+    return refPath;
+}
+
+const lsRemoteArgs = (remoteUrl) => [...CLONE_HARDENING, 'ls-remote', '--heads', '--tags', '--', remoteUrl];
+const LS_REMOTE_BUFFER = 64 * 1024 * 1024;   // big repos have tens of thousands of refs
 
 // Names GitHub allows: never '.' or '..', and an owner never starts with '-'.
 const NAME_RE = /^[A-Za-z0-9_.-]+$/;
@@ -110,13 +135,14 @@ function buildCloneArgs(remoteUrl, ref, tmpDir, { noTags = false } = {}) {
 
 /**
  * Shallow-clone a GitHub repo to a temp directory.
- * Returns { dir, cleanup } — call cleanup() when done.
+ * Returns { dir, commitSha, ref, cleanup } — call cleanup() when done.
  *
  * @param {{ owner, repo, ref }} target
  * @param {{ token?: string, quiet?: boolean }} opts
  */
 function cloneRepo(target, opts = {}) {
-    const { owner, repo, ref } = target;
+    const { owner, repo } = target;
+    let { ref } = target;
     assertSafeRef(ref);   // before the temp dir exists
 
     // Token is passed via GIT_CONFIG env vars — never embedded in the URL or
@@ -130,6 +156,14 @@ function cloneRepo(target, opts = {}) {
         spawnEnv.GIT_CONFIG_COUNT = '1';
         spawnEnv.GIT_CONFIG_KEY_0 = 'http.https://github.com/.extraHeader';
         spawnEnv.GIT_CONFIG_VALUE_0 = `Authorization: Basic ${b64}`;
+    }
+
+    if (target.refOrFolder) {
+        // A failure here is left for the clone to report.
+        const refs = spawnSync('git', lsRemoteArgs(remoteUrl), {
+            stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8', timeout: 30_000, maxBuffer: LS_REMOTE_BUFFER, env: spawnEnv,
+        });
+        ref = resolveRef(refs.stdout || '', ref);
     }
 
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), `sbomix-${repo}-`));
@@ -180,7 +214,7 @@ function cloneRepo(target, opts = {}) {
         try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
     };
 
-    return { dir: tmpDir, commitSha, cleanup };
+    return { dir: tmpDir, commitSha, ref, cleanup };
 }
 
 /**
@@ -192,7 +226,8 @@ function cloneRepo(target, opts = {}) {
  * @param {{ token?: string, signal?: AbortSignal }} opts
  */
 async function cloneRepoAsync(target, opts = {}) {
-    const { owner, repo, ref } = target;
+    const { owner, repo } = target;
+    let { ref } = target;
     assertSafeRef(ref);   // before the temp dir exists
     const remoteUrl = `https://github.com/${owner}/${repo}.git`;
 
@@ -203,6 +238,14 @@ async function cloneRepoAsync(target, opts = {}) {
         spawnEnv.GIT_CONFIG_COUNT   = '1';
         spawnEnv.GIT_CONFIG_KEY_0   = 'http.https://github.com/.extraHeader';
         spawnEnv.GIT_CONFIG_VALUE_0 = `Authorization: Basic ${b64}`;
+    }
+
+    if (target.refOrFolder) {
+        // A failure here is left for the clone to report.
+        const refs = await execFileAsync('git', lsRemoteArgs(remoteUrl), {
+            env: spawnEnv, timeout: 30_000, maxBuffer: LS_REMOTE_BUFFER, signal: opts.signal,
+        }).catch(() => ({ stdout: '' }));
+        ref = resolveRef(refs.stdout, ref);
     }
 
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), `sbomix-${repo}-`));
@@ -240,7 +283,7 @@ async function cloneRepoAsync(target, opts = {}) {
         try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
     };
 
-    return { dir: tmpDir, commitSha, cleanup };
+    return { dir: tmpDir, commitSha, ref, cleanup };
 }
 
-module.exports = { parseGitHubTarget, scanTarget, isGitHubTarget, cloneRepo, cloneRepoAsync, buildCloneArgs, assertSafeRef };
+module.exports = { parseGitHubTarget, scanTarget, resolveRef, isGitHubTarget, cloneRepo, cloneRepoAsync, buildCloneArgs, assertSafeRef };

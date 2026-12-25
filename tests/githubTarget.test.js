@@ -6,11 +6,28 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { parseGitHubTarget, scanTarget } = require('../src/github');
+const { parseGitHubTarget, scanTarget, resolveRef } = require('../src/github');
 
 test('a branch URL keeps the whole branch name, slashes included', () => {
-    assert.deepEqual(parseGitHubTarget('https://github.com/o/r/tree/feature/login'), { owner: 'o', repo: 'r', ref: 'feature/login' });
+    assert.deepEqual(parseGitHubTarget('https://github.com/o/r/tree/feature/login'), { owner: 'o', repo: 'r', ref: 'feature/login', refOrFolder: true });
     assert.deepEqual(parseGitHubTarget('https://github.com/o/r/tree/v1.2.0'), { owner: 'o', repo: 'r', ref: 'v1.2.0' });
+});
+
+test('a folder URL is split into branch and folder by the branches the repo has', () => {
+    const refs = ['main', 'feature/login', 'v1.2.0'].map((r) => `${'0'.repeat(40)}\trefs/${r[0] === 'v' ? 'tags' : 'heads'}/${r}\n`).join('');
+    for (const [ref, want] of [
+        ['main/src/parsers', 'main'],
+        ['feature/login', 'feature/login'],
+        ['feature/login/src', 'feature/login'],
+        ['v1.2.0/src', 'v1.2.0'],
+        ['mainly/src', 'mainly/src'],       // no such branch: git says so, by its full name
+    ]) assert.equal(resolveRef(refs, ref), want);
+    assert.equal(resolveRef('', 'main/src'), 'main/src');
+});
+
+test('a ref given on its own is never taken for a folder URL', () => {
+    assert.equal(parseGitHubTarget('o/r@main/src').refOrFolder, undefined);
+    assert.equal(scanTarget('https://github.com/o/r/tree/main/src', 'dev/x').refOrFolder, undefined);
 });
 
 test('a file URL takes only the ref, not the file path', () => {
