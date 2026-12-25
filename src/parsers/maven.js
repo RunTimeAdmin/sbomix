@@ -86,42 +86,61 @@ function resolveValue(val, props) {
 
 // ── Parse <dependencies> sections ────────────────────────────────────────
 
+const MAX_ENTRIES = 500_000;
+
 /**
  * The dependencies of the project and of its build profiles. Which profiles are on depends
- * on the build, so those that aren't by default have scope "optional".
+ * on the build, and they can change the version of any dependency. So the file is read as
+ * Maven would with the profiles that are on by default, then with each of the others. Maven
+ * turns the default ones off when another is on. What only those builds have is "optional".
  */
 function parseDeclaredDeps(proj) {
-    const profiles  = proj.profiles?.profile || [];
+    const profiles  = (proj.profiles?.profile || []).filter((p) => p.dependencies || p.dependencyManagement || p.properties);
     const isDefault = (profile) => profile.activation?.activeByDefault === 'true';
-    const parts     = [proj, ...profiles.filter(isDefault)];
+    const defaults  = profiles.filter(isDefault);
 
-    // A profile's own properties and versions go before the project's.
-    const props = buildProperties(proj);
-    for (const part of parts.slice(1)) addProperties(props, part);
-    const mgmt = Object.create(null);
-    for (const part of parts) addDependencyMgmt(mgmt, part, props);
-
-    const components = parts.flatMap((part) => parseDependencies(part, props, mgmt));
-    for (const profile of profiles) {
-        if (isDefault(profile) || !profile.dependencies) continue;
-        const ownProps = Object.create(props);
-        const ownMgmt  = Object.create(mgmt);
-        addProperties(ownProps, profile);
-        addDependencyMgmt(ownMgmt, profile, ownProps);
-        for (const comp of parseDependencies(profile, ownProps, ownMgmt)) {
-            components.push(comp.scope === 'required' ? { ...comp, scope: 'optional' } : comp);
-        }
-    }
-
-    // One package can be in several parts.
     const scopes = ['dev', 'optional', 'required'];
-    const byPurl = new Map();
-    for (const comp of components) {
+    const byPurl = new Map();   // one package can be in several parts
+    const add = (comp) => {
         const known = byPurl.get(comp.purl);
         if (!known) byPurl.set(comp.purl, comp);
         else if (scopes.indexOf(comp.scope) > scopes.indexOf(known.scope)) known.scope = comp.scope;
+    };
+
+    const standard = readParts([proj, ...defaults]).flat();
+    standard.forEach(add);
+    const withVersion = new Set(standard.filter((c) => c.version !== UNKNOWN).map((c) => c.name));
+
+    const others = profiles.filter((p) => !isDefault(p)).map((p) => [proj, p]);
+    if (defaults.length > 0) others.unshift([proj]);
+    const size  = countEntries(proj);
+    let entries = 0;
+    for (const parts of others) {
+        entries += size + parts.slice(1).reduce((sum, part) => sum + countEntries(part), 0);
+        if (entries > MAX_ENTRIES) {
+            add(unreadPart('maven'));
+            break;
+        }
+        const [ofProject, ofProfile = []] = readParts(parts);
+        // A property that only the default profiles set has no value here.
+        const comps = ofProject.filter((c) => c.version !== UNKNOWN || !withVersion.has(c.name)).concat(ofProfile);
+        for (const comp of comps) add(comp.scope === 'required' ? { ...comp, scope: 'optional' } : comp);
     }
     return [...byPurl.values()];
+}
+
+function countEntries(part) {
+    return Object.keys(part.properties || {}).length + (part.dependencies?.dependency || []).length
+        + (part.dependencyManagement?.dependencies?.dependency || []).length;
+}
+
+// The dependencies of each part, with the properties and versions of all. Later parts go first.
+function readParts(parts) {
+    const props = buildProperties(parts[0]);
+    for (const part of parts.slice(1)) addProperties(props, part);
+    const mgmt = new Map();
+    for (const part of parts) addDependencyMgmt(mgmt, part, props);
+    return parts.map((part) => parseDependencies(part, props, mgmt));
 }
 
 function parseDependencies(part, props, mgmt) {
@@ -138,7 +157,7 @@ function parseDependencies(part, props, mgmt) {
         if (scope === 'import') continue;
 
         // Fall back to dependencyManagement version
-        if (!version) version = resolveValue(mgmt[managementKey(dep, props)], props);
+        if (!version) version = mgmt.get(managementKey(dep, props));
 
         if (!groupId || !artifactId) {
             components.push(unreadPart('maven'));
@@ -162,11 +181,15 @@ function parseDependencies(part, props, mgmt) {
     return components;
 }
 
-// Versions stay as written: a profile can change the property in one.
 function addDependencyMgmt(mgmt, part, props) {
+    const own = new Map();
     for (const dep of part.dependencyManagement?.dependencies?.dependency || []) {
-        if (dep.version) mgmt[managementKey(dep, props)] = dep.version;
+        const key     = managementKey(dep, props);
+        const version = resolveValue(dep.version, props);
+        // Which of two entries counts depends on the parent POM.
+        if (version) own.set(key, own.has(key) && own.get(key) !== version ? UNKNOWN : version);
     }
+    for (const [key, version] of own) mgmt.set(key, version);
 }
 
 // Maven keeps a version for each type and classifier: a test-jar can have another than the jar.
@@ -200,7 +223,7 @@ function tryMvnDependencyList(projectDir) {
  *   [INFO]    groupId:artifactId:type:version:scope
  */
 function mergeMvnOutput(stdout, directDeps) {
-    const directPurls = new Set(directDeps.map(c => c.purl));
+    const directByPurl = new Map(directDeps.map(c => [c.purl, c]));
     const components  = [];
     const resolved    = new Set();
 
@@ -222,9 +245,9 @@ function mergeMvnOutput(stdout, directDeps) {
         });
 
         resolved.add(comp.name);
-        if (directPurls.has(comp.purl)) continue;
-
-        components.push(comp);
+        const direct = directByPurl.get(comp.purl);
+        if (direct) direct.scope = comp.scope;   // Maven knows which profiles are on
+        else components.push(comp);
     }
 
     return [...directDeps.filter((c) => c.version !== UNKNOWN || !resolved.has(c.name)), ...components];

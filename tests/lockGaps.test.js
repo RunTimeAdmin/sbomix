@@ -167,6 +167,15 @@ test('pom.xml', () => {
 });
 
 describe('pom.xml: managed versions and profiles', () => {
+    test('a file with very many profiles is read up to a limit', () => {
+        const many  = (n, xml) => Array.from({ length: n }, (_, i) => xml(i)).join('');
+        const start = Date.now();
+        const comps = pom(managed(many(5000, (i) => dep(`m${i}`, '1'))) + deps(dep('m1')), ...Array.from({ length: 5000 }, (_, i) => profile(deps(dep(`p${i}`, '1')))));
+        assert.equal(comps[0].name, 'g/m1');
+        assert.equal(comps.at(-1).name, 'unknown');
+        assert.ok(Date.now() - start < 5000, `${Date.now() - start} ms`);
+    });
+
     const dep     = (id, version, rest = '') => `<dependency><groupId>g</groupId><artifactId>${id}</artifactId>${version ? `<version>${version}</version>` : ''}${rest}</dependency>`;
     const deps    = (...all) => `<dependencies>${all.join('')}</dependencies>`;
     const managed = (...all) => `<dependencyManagement>${deps(...all)}</dependencyManagement>`;
@@ -183,6 +192,8 @@ describe('pom.xml: managed versions and profiles', () => {
         assert.deepEqual(names(pom(all + deps(dep('a', '', '<type>jar</type>')))), ['g/a@2.14.1']);
         assert.deepEqual(names(pom(all + deps(dep('a', '', TESTS), dep('a', '', NATIVE)))), ['g/a@2.17.1', 'g/a@2.15.0']);
         assert.deepEqual(names(pom(managed(dep('a', '2.17.1', TESTS)) + deps(dep('a')))), ['g/a@unknown'], 'only the test-jar has one');
+        assert.deepEqual(names(pom(managed(dep('a', '1'), dep('a', '2')) + deps(dep('a')))), ['g/a@unknown'], 'two for the same jar');
+        assert.deepEqual(names(pom(managed(dep('a', '1'), dep('a', '1')) + deps(dep('a')))), ['g/a@1']);
         assert.deepEqual(names(pom(managed(dep('a', '2.17.1')) + deps(dep('a', '${set.by.parent}')))), ['g/a@unknown'], 'Maven uses the version of the dependency itself');
     });
 
@@ -198,9 +209,13 @@ describe('pom.xml: managed versions and profiles', () => {
     test('versions a profile sets', () => {
         const base = props('1') + managed(dep('a', '${x}')) + deps(dep('a'));
         assert.deepEqual(names(pom(base)), ['g/a@1']);
-        assert.deepEqual(names(pom(base, profile(props('2'), true))), ['g/a@2'], 'on by default');
-        assert.deepEqual(names(pom(base, profile(managed(dep('a', '3')), true))), ['g/a@3']);
-        assert.deepEqual(names(pom(base, profile(props('2')))), ['g/a@1'], 'off by default');
+        assert.deepEqual(scoped(pom(base, profile(props('2'), true))), ['g/a@2 required', 'g/a@1 optional'], 'the default is off when another profile is on');
+        assert.deepEqual(scoped(pom(base, profile(managed(dep('a', '3')), true))), ['g/a@3 required', 'g/a@1 optional']);
+        assert.deepEqual(scoped(pom(base, profile(props('2')))), ['g/a@1 required', 'g/a@2 optional'], 'a profile can be on because of the JDK');
+        assert.deepEqual(scoped(pom(props('1'), profile(props('2'), true), profile(deps(dep('b', '${x}'))))), ['g/b@1 optional'], 'read without the default');
+        assert.deepEqual(names(pom(base, profile(props('2'), true), profile(props('3'), true))), ['g/a@3', 'g/a@1'], 'the last one goes first');
+        assert.deepEqual(names(pom(deps(dep('a', '${x}')), profile(props('2'), true), profile(props('3')))), ['g/a@2', 'g/a@3'], 'no value without a profile');
+        assert.deepEqual(names(pom(deps(dep('a_${x}')) + props('1') + managed(dep('a_${x}', '5')), profile(props('2')))), ['g/a_1@5', 'g/a_2@5'], 'a property in the name');
         assert.deepEqual(names(pom(base, profile(props('2') + deps(dep('a'))), profile(managed(dep('a', '3')) + deps(dep('a'))))), ['g/a@1', 'g/a@2', 'g/a@3'], 'each with its own');
     });
 });
@@ -322,6 +337,14 @@ test('YAML warnings don\'t quote the lock file', async () => {
         process.off('warning', onWarning);
     }
     assert.deepEqual(seen, []);
+});
+
+test('the SPDX document describes optional packages too', () => {
+    const { generateSPDX } = require('../src/generators/spdx');
+    const comps = parse({ 'pom.xml': '<project><profiles><profile><dependencies><dependency><groupId>g</groupId><artifactId>a</artifactId><version>1</version></dependency></dependencies></profile></profiles></project>' });
+    assert.equal(comps[0].scope, 'optional');
+    const spdx = generateSPDX(comps, { name: 'x', version: '1' });
+    assert.equal(spdx.relationships.filter((r) => r.relationshipType === 'DESCRIBES').length, 1);
 });
 
 test('the CycloneDX file says whether packages are missing', async () => {

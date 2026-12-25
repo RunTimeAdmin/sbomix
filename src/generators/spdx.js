@@ -94,7 +94,7 @@ function buildRelationships(components, spdxIds) {
     const rels = [];
 
     for (const comp of components) {
-        if (comp.scope === 'required' || comp.scope === 'dev') {
+        if (['required', 'optional', 'dev'].includes(comp.scope)) {
             rels.push({
                 spdxElementId: 'SPDXRef-DOCUMENT',
                 relationshipType: 'DESCRIBES',
