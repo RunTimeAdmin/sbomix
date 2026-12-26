@@ -362,13 +362,14 @@ test('the version of an MCP server is found behind the options of its runner', (
         return [version, authority.unpinnedSource];
     };
     for (const line of ['uvx --python 3.12 a@1.2.3', 'uvx --with b a@1.2.3', 'uvx --refresh a@1.2.3', 'npx --prefer-offline a@1.2.3', 'npx -yq a@1.2.3', 'npx --registry https://npm.example.com @a/b@1.2.3',
-        'npx -p @a/b@1.2.3 b', 'pnpm --silent dlx a@1.2.3']) {
+        'npx -p @a/b@1.2.3 b', 'npx -y npm:@a/b@1.2.3', 'npx -y "a@1.2.3"', 'pnpm --silent dlx a@1.2.3']) {
         const [command, ...args] = line.split(' ');
         assert.equal(read(command, ...args)[0], '1.2.3', line);
         assert.equal(read(command, ...args)[1], false, line);
         assert.equal(read(line)[0], '1.2.3', `${line} as one text`);
         assert.equal(read('bash', '-c', `/usr/local/bin/${line}`)[0], '1.2.3', `bash -c ${line}`);
     }
+    assert.deepEqual(read('uvx', '--keyring-provider=subprocess', 'a@1.2.3'), ['1.2.3', false]);
     for (const args of [['a==1.2.3'], ['--from', 'git+https://git.example.com/a@1.2.3', 'a'], ['--from=git+https://git.example.com/a@1.2.3', 'a']]) assert.deepEqual(read('uvx', ...args), [null, false], args.join(' '));
     for (const args of [['-y', 'a'], ['-y', 'a', '--password', 'Admin@123'], ['a', '--token=x@123'], ['a', 'postgresql://app:x@10.0.0.1/db']]) assert.deepEqual(read('npx', ...args), [null, true], args.join(' '));
 });
@@ -395,11 +396,11 @@ test('a model or dataset given as a link is reported by its address', async (t) 
         'a/config.json': config('https://user:FAKE3@models.example.com/x?token=FAKE4#FAKE5'), 'b/config.json': config('https://user:FAKE6/FAKE7@h/x'),
         'c/config.json': config('s3://bucket/model'), 'd/config.json': config('org/model'), 'e/config.json': config('https:/user:FAKE8@models.example.com/y?token=FAKE9'),
         'h/config.json': config(' https://user:FAKE10@models.example.com/z?t=FAKE11'), 'i/config.json': config('url:https://user:FAKE12@h/x'), 'j/config.json': config('user:FAKE13@h.example.com/x?t=FAKE14'),
-        'f/config.json': config('./out//ckpt-1'), 'g/config.json': config('/data//llama-7b'),
+        'k/config.json': config('org/z?token=FAKE15'), 'f/config.json': config('./out//ckpt-1'), 'g/config.json': config('/data//llama-7b'),
     });
     assert.deepEqual([...new Set(all.match(/FAKE\d+/g))], []);
     assert.deepEqual(cyclonedx.components.filter((c) => c.type !== 'library').map((c) => c.name),
-        ['https://models.example.com/x', 'llama', 's3://bucket/model', 'org/model', 'https://models.example.com/y', './out//ckpt-1', '/data//llama-7b', 'https://models.example.com/z', 'https://data.example.com/set', 'squad']);
+        ['https://models.example.com/x', 'llama', 's3://bucket/model', 'org/model', 'https://models.example.com/y', './out//ckpt-1', '/data//llama-7b', 'https://models.example.com/z', 'org/z', 'https://data.example.com/set', 'squad']);
 });
 
 test('only a Hub id is looked up at Hugging Face', async (t) => {

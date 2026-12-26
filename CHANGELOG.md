@@ -20,11 +20,11 @@ Changes to the sbomix CLI, the GitHub Action and the self-hosted API.
 - npm: a package that isn't an object in `package-lock.json` is listed as `unknown`. It was missing.
 - AI models: `datasets` in `config.json` or on Hugging Face can be a single name, and a model with several licenses on Hugging Face gets all of them. A restricted one among them is reported.
 - AI: an empty MCP config or a Python package named `constructor` no longer removes all AI components from the SBOM.
-- AI-BOM: an MCP server is listed by its program, host and package version. In `aibom.json`, `command` is the program without its path, `url` ends after the host, `version` is new and `args` is gone. A server named by a URL is listed by its host and a short hash. The API trims the server list of an older CLI the same way, and refuses AI reports with names or versions in the old form: update sbomix and scan again.
+- AI-BOM: an MCP server is listed by its program, host and package version. In `aibom.json`, `command` is the program without its path, `url` ends after the host, `version` is new and `args` is gone. A server named by a URL is listed by its host and a short hash. The API trims the server list of an older CLI the same way. It refuses AI reports from 2.4.0 and older when a name or version in them is in the old form: update sbomix and scan again.
 - AI models: a model or dataset given as a link is listed by its address, and only a Hub id is looked up on Hugging Face. A model name in an env file ends with its line, or before a second setting on it.
 - AI reports: file paths start at the project folder. They were full paths, with the name of whoever ran the scan in them.
 - AI: the warning about an MCP server without a fixed version (AI-010) is no longer missing when another argument contains an `@` and a number.
-- Docker: when OSV can't check the packages of a base image, or a project has more base images than are looked up, the scan counts as incomplete.
+- Docker: when OSV can't check the packages of a base image, or a project has more base images than are looked up, the scan counts as incomplete. That also goes for `skip-vulns`, because base images are still looked up.
 - A model card with very long lines or thousands of sections no longer holds up the scan.
 
 ## 2.4.0 (2026-12-25)

@@ -123,16 +123,27 @@ function isFileInsideRoot(root, p) {
 }
 
 // "pkg@1.2.3" -> "1.2.3"
-const PACKAGE_ARG    = /^(?:--package=|-p=|--from=)?(?:@[\w.-]+\/)?[\w.[\],-]+@(\d[\w.+-]*)$/;
+const PACKAGE_ARG    = /^(?:--package=|-p=|--from=)?(?:npm:|jsr:)?(?:@[\w.-]+\/)?[\w.[\],-]+@(\d[\w.+-]*)$/;
 const PACKAGE_RUNNER = /^(?:npx|uvx|pipx|bunx|npm|pnpm|yarn|bun|uv)(?:\.cmd|\.exe)?$/i;
 const SUBCOMMAND     = /^(?:exec|dlx|x|tool|run)$/;
 const FLAG           = /^(?:-y|--yes|-q|--quiet|-yq|-s|--silent|-p|--package|--from|--bun|--|--prefer-(?:off|on)line|--offline|--no-install|--no-cache|--refresh|--isolated|--[\w-]+=.*)$/;
 const WITH_VALUE     = /^(?:--python|--with|--registry|--index|--index-url|--default-index|--cache|--cache-dir)$/;
 
+// bash -c "npx 'pkg@1.2.3'" -> bash, -c, npx, pkg@1.2.3
+const MAX_WORDS = 500;
+function splitWords(args) {
+    const words = [];
+    for (const arg of args) {
+        if (words.length >= MAX_WORDS) break;
+        words.push(...arg.split(/\s+/, MAX_WORDS));
+    }
+    return words.map((word) => word.replace(/^["']|["']$/g, ''));
+}
+
 // The package is the first argument after the runner that isn't an option or its value.
 // After an unknown option it can be that option's value, so there is no version.
 function packageVersion(command, args) {
-    const line = [command || '', ...args].flatMap((a) => a.split(/\s+/));   // bash -c "npx pkg@1.2.3"
+    const line = splitWords([command || '', ...args]);
     const runner = line.findIndex((a) => PACKAGE_RUNNER.test(a.split(/[\\/]/).pop()));
     if (runner < 0) return null;
     const rest = line.slice(runner + 1).filter((a) => !SUBCOMMAND.test(a));
@@ -148,9 +159,11 @@ const LOGIN_OPTION = /^--?[\w-]*(?:pass|pwd|token|secret|key|auth|cred)/i;
 
 // True when an argument names a package with its version: pkg@1.2.3, pkg==1.2.3 or git+https://host/pkg@1.2.3
 function isPinned(args) {
-    const words = args.flatMap((a) => a.split(/\s+/));
-    return words.some((word, i) => (PACKAGE_ARG.test(word) || /==\d|^(?:--from=)?git\+.*@\d/.test(word))
-        && !LOGIN_OPTION.test(word) && !LOGIN_OPTION.test(words[i - 1] ?? ''));
+    const words = splitWords(args);
+    return words.some((word, i) => {
+        const option = words[i - 1]?.includes('=') ? '' : words[i - 1] ?? '';   // "--name=value" already has its value
+        return (PACKAGE_ARG.test(word) || /==\d|^(?:--from=)?git\+.*@\d/.test(word)) && !LOGIN_OPTION.test(word) && !LOGIN_OPTION.test(option);
+    });
 }
 
 // "https://host/path" -> "https://host"
@@ -168,7 +181,7 @@ function serverName(name) {
 // "/usr/bin/npx" -> "npx"
 function programName(value) {
     const command = text(value) || '';
-    const program = (/\.(exe|cmd|bat)$/i.test(command) ? command : command.trim().split(/\s/)[0]).split(/[\\/]/).pop();
+    const program = (/\.(exe|cmd|bat)$/i.test(command) ? command : command.trim().split(/\s/, 1)[0]).split(/[\\/]/).pop();
     return /^(?:[\w.+-]+|\(remote\))$/.test(program) ? program : null;
 }
 
@@ -183,7 +196,8 @@ function reportable(server) {
         command:   programName(server.command),
         transport: /^[\w/-]{1,30}$/.test(text(server.transport) ?? '') ? server.transport : (server.url ? 'http/sse' : 'stdio'),
         url:       hostAddress(server.url),
-        version, requiresAuth, authVars, authority, sourceFile,
+        authVars:  [authVars].flat().filter(text).map((v) => v.split('=')[0]),
+        version, requiresAuth, authority, sourceFile,
     };
 }
 
@@ -203,7 +217,7 @@ function parseMCPConfig(filePath) {
         const url     = text(cfg.url);
         const command = text([cfg.command].flat()[0]) || (url ? '(remote)' : null);
         const args    = Array.isArray(cfg.args) ? cfg.args.filter((a) => typeof a !== 'object').map(String) : [];
-        const env     = cfg.env && typeof cfg.env === 'object' ? Object.keys(cfg.env).map((k) => k.split('=')[0]) : [];
+        const env     = cfg.env && typeof cfg.env === 'object' ? Object.keys(cfg.env) : [];
         const transport = url ? text(cfg.type) : 'stdio';
 
         // Auth signals: env keys that look like secrets, or a header/authorization block
@@ -300,4 +314,4 @@ function processPromptFile(fp, includeSnippet) {
     }
 }
 
-module.exports = { detectAgenticContext, parseMCPConfig, reportable, serverName, programName, LOGIN_OPTION, sha256File };
+module.exports = { detectAgenticContext, parseMCPConfig, reportable, serverName, programName, packageVersion, sha256File };
