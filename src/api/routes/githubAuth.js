@@ -149,7 +149,7 @@ router.get('/auth/github/callback', pageLimiter, async (req, res) => {
         }
 
         const sessionToken = await createSession(orgId);
-        res.setHeader('Set-Cookie', sessionCookieHeader(sessionToken));
+        res.setHeader('Set-Cookie', [sessionCookieHeader(sessionToken), setCookie(STATE_COOKIE, '', 0, 'Lax')]);
         res.setHeader('Referrer-Policy', 'no-referrer');
         // Strip GitHub params from URL before landing on dashboard
         res.send(

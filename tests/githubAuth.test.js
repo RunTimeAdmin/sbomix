@@ -53,8 +53,10 @@ beforeEach(() => { txCalls = 0; userStatus = 403; });
 async function startFlow() {
     const res = await fetch(`${base}/auth/github`, { redirect: 'manual' });
     const state = new URL(res.headers.get('location')).searchParams.get('state');
+    // Lax, not Strict: the browser comes back from github.com.
+    assert.match(res.headers.get('set-cookie'),
+        /^__Host-sbomix_gh_state=[0-9a-f]{32}; HttpOnly; Secure; SameSite=Lax; Max-Age=600; Path=\/$/);
     const cookie = res.headers.get('set-cookie').split(';')[0];
-    assert.match(cookie, /^__Host-sbomix_gh_state=[0-9a-f]{32}$/);
     return { state, cookie };
 }
 
