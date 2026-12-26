@@ -2,6 +2,7 @@
 
 const orgsRepo = require('../repositories/orgsRepo');
 const { PLAN_LIMITS, resolveEffectivePlan } = require('../plans');
+const { reportable } = require('../../parsers/agentic');
 
 class PlanLimitError extends Error {}
 
@@ -100,6 +101,13 @@ function deriveAiSummary(aibom, stats) {
     };
 }
 
+// Older CLI versions send more of the MCP settings than a report needs.
+function trimAibom(aibom) {
+    const servers = aibom?.agentic?.mcpServers;
+    if (!Array.isArray(servers)) return aibom || null;
+    return { ...aibom, agentic: { ...aibom.agentic, mcpServers: servers.map(reportable) } };
+}
+
 async function executeIngestTx(client, orgId, appName, { version, commit, branch, cyclonedx, spdx, stats, aibom }) {
     await enforcePlanLimits(client, orgId, appName);
 
@@ -138,7 +146,7 @@ async function executeIngestTx(client, orgId, appName, { version, commit, branch
          RETURNING id`,
         [
             appId, orgId, version, commit, branch,
-            cyclonedx, spdx || null, aibom || null,
+            cyclonedx, spdx || null, trimAibom(aibom),
             components.length,
             cdxVulnCount,
             cdxCriticalCount,

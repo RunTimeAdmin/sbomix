@@ -144,7 +144,8 @@ function isValidQuery({ version, package: { name, ecosystem } }) {
 // One result for each query. Without advisories it is {}.
 function isAnswer(results, count) {
     return Array.isArray(results) && results.length === count
-        && results.every((r) => r && [r.vulns ?? []].flat().every((v) => text(v?.id)));
+        && results.every((r) => r && typeof r === 'object' && !Array.isArray(r)
+            && Array.isArray(r.vulns ?? []) && (r.vulns ?? []).every((v) => text(v?.id)));
 }
 
 // One query OSV can't take fails its whole batch, so a failed batch is split to lose
@@ -224,7 +225,7 @@ async function fetchDetails(ids, timeout) {
                 try {
                     const res = await fetch(OSV_VULN_URL + encodeURIComponent(id), { signal: AbortSignal.timeout(timeout) });
                     const record = res.ok && await res.json();
-                    if (record && typeof record === 'object') details.set(id, record);
+                    if (text(record?.id)) details.set(id, record);
                 } catch { /* tried again, then counted below */ }
             }
         }

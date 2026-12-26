@@ -16,10 +16,13 @@ Changes to the sbomix CLI, the GitHub Action and the self-hosted API.
 - Poetry: a dependency is found when its name is written another way (`typing_extensions` and `typing-extensions`). An optional one that isn't in `poetry.lock` gets no link.
 - API: a license expression in an uploaded SBOM is saved. It was ignored.
 - One odd value no longer stops the whole scan. A package without a usable name or version in a lock file is listed as `unknown` and counts as not checked. Before, there was no SBOM at all for a `composer.lock`, `Package.resolved`, `packages.lock.json`, `Pipfile.lock`, `poetry.lock`, `Cargo.lock`, `pubspec.lock`, `go.mod` or older `package-lock.json` like that. Values of the wrong type in a model's `config.json`, an MCP config, or an answer from Hugging Face or OSV are left out, and so is a `FROM` line without an image name.
-- An answer from OSV without a result for every package counts as incomplete. It looked like a scan without vulnerabilities.
+- An answer from OSV without a result for every package counts as incomplete, and so does an advisory that comes back without its content. It looked like a scan without vulnerabilities.
 - npm: a package that isn't an object in `package-lock.json` is listed as `unknown`. It was missing.
 - AI models: `datasets` in `config.json` or on Hugging Face can be a single name, and a model with several licenses on Hugging Face gets all of them. A restricted one among them is reported.
 - AI: an empty MCP config or a Python package named `constructor` no longer removes all AI components from the SBOM.
+- AI-BOM: an MCP server is listed by its program, host and package version. In `aibom.json`, `command` is the program without its path, `url` ends after the host, `version` is new and `args` is gone. The API stores it the same way when an older CLI sends it.
+- AI models: a model or dataset given as a link is listed by its address, and only a Hub id is looked up on Hugging Face. A model name in an env file ends with its line.
+- A model card with very long lines no longer holds up the scan.
 
 ## 2.4.0 (2026-12-25)
 

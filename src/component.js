@@ -10,6 +10,15 @@ const text = (value) => (typeof value === 'string' && value ? value.toWellFormed
 // The names in a field that can hold one, or a list of names or of { name }
 const names = (value) => [value].flat().map((v) => text(v?.name ?? v)).filter((name) => /[^/]/.test(name ?? ''));
 
+// A model or dataset can be a link too, and is listed by its address.
+function linkAddress(name) {
+    if (!name?.includes('//')) return name;
+    try {
+        const { protocol, host, pathname } = new URL(name);
+        return pathname.includes('@') ? null : `${protocol}//${host}${pathname}`;
+    } catch { return null; }
+}
+
 // A git or tarball link in place of a name or version can hold an access token, so no
 // link goes into the SBOM. A package without a version counts as not checked.
 // Composer's "dev-feature/login" is a branch.
@@ -148,4 +157,4 @@ const isLocal = (comp) => Array.isArray(comp?.properties) && comp.properties.som
 // it counts as not checked, so the scan doesn't look complete.
 const unreadPart = (ecosystem) => createComponent({ name: UNKNOWN, version: UNKNOWN, ecosystem });
 
-module.exports = { text, names, createComponent, unreadPart, isLocal, makePurl, parseIntegritySRI, hexHashes, UNKNOWN, EXACT };
+module.exports = { text, names, linkAddress, createComponent, unreadPart, isLocal, makePurl, parseIntegritySRI, hexHashes, UNKNOWN, EXACT };

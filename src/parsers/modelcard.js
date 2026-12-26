@@ -16,6 +16,8 @@ const { text } = require('../component');
 
 const MAX_ITEMS      = 8;     // cap items per category
 const MAX_ITEM_CHARS = 300;   // trim long bullets
+const MAX_LINE_CHARS = 2000;  // read of one bullet or paragraph
+const MAX_CARD_CHARS = 500_000;
 
 // Section-header keyword → considerations bucket. Order matters: a "Bias, Risks
 // and Limitations" header should classify as ethical (the bias signal), so the
@@ -38,10 +40,10 @@ function splitSections(md) {
     const sections = [];
     let cur = null;
     for (const line of lines) {
-        const h = /^#{1,4}\s+(.+?)\s*#*\s*$/.exec(line);
+        const h = /^#{1,4}\s+(\S.*)$/.exec(line);
         if (h) {
             if (cur) sections.push(cur);
-            cur = { title: h[1].trim(), body: [] };
+            cur = { title: h[1].slice(0, MAX_ITEM_CHARS).trim().replace(/#+$/, '').trim(), body: [] };
         } else if (cur) {
             cur.body.push(line);
         }
@@ -51,8 +53,9 @@ function splitSections(md) {
 }
 
 // Inline-markdown cleanup for a single extracted line.
-function clean(text) {
-    return text
+function clean(line) {
+    return line
+        .slice(0, MAX_LINE_CHARS)
         .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')  // links → text
         .replace(/[*_`>#]/g, '')
         .replace(/\s+/g, ' ')
@@ -64,13 +67,14 @@ function clean(text) {
 function extractItems(body) {
     const bullets = [];
     for (const line of body.split(/\r?\n/)) {
-        const b = /^\s*(?:[-*+]|\d+\.)\s+(.+)$/.exec(line);
+        const b = /^\s*(?:[-*+]|\d+\.)\s+(\S.*)$/.exec(line);
         if (b) {
             const t = clean(b[1]);
             if (t) bullets.push(t);
+            if (bullets.length === MAX_ITEMS) break;
         }
     }
-    if (bullets.length) return bullets.slice(0, MAX_ITEMS);
+    if (bullets.length) return bullets;
 
     // No bullets — take the first non-empty paragraph, split into ≤2 sentences.
     const para = body.split(/\r?\n\r?\n/).map((p) => p.trim()).find(Boolean);
@@ -86,7 +90,7 @@ function extractItems(body) {
  */
 function parseModelCardMarkdown(md) {
     if (!md || typeof md !== 'string') return null;
-    const sections = splitSections(stripFrontmatter(md));
+    const sections = splitSections(stripFrontmatter(md.slice(0, MAX_CARD_CHARS)));
 
     const useCases = [];
     const limitations = [];

@@ -17,7 +17,7 @@
 const fs     = require('fs');
 const path   = require('path');
 const crypto = require('crypto');
-const { text, names } = require('../component');
+const { text, names, linkAddress } = require('../component');
 
 // Default ceiling for full-file weight hashing. Files above this are recorded
 // with size only (hashing a multi-GB checkpoint would dominate scan time).
@@ -114,16 +114,16 @@ const MODEL_ID_REGEXPS = [
     /model\s*=\s*["'](gpt-[\w.-]+|claude-[\w.-]+|gemini-[\w.-]+|mistral-[\w.-]+|command-[\w.-]+|llama[\w.-]+)["']/g,
 ];
 
-// .env variable names that reveal which model is in use
+// .env variable names that reveal which model is in use. The value ends with the line.
 const ENV_MODEL_VARS = [
-    { re: /^OPENAI_MODEL\s*=\s*(.+)$/m,          provider: 'openai'      },
-    { re: /^ANTHROPIC_MODEL\s*=\s*(.+)$/m,        provider: 'anthropic'   },
-    { re: /^GEMINI_MODEL\s*=\s*(.+)$/m,           provider: 'google'      },
-    { re: /^MISTRAL_MODEL\s*=\s*(.+)$/m,          provider: 'mistral'     },
-    { re: /^COHERE_MODEL\s*=\s*(.+)$/m,           provider: 'cohere'      },
-    { re: /^(?:HF_MODEL|HUGGINGFACE_MODEL)\s*=\s*(.+)$/m, provider: 'huggingface' },
-    { re: /^MODEL_(?:ID|NAME)\s*=\s*(.+)$/m,      provider: 'unknown'     },
-    { re: /^BEDROCK_MODEL\s*=\s*(.+)$/m,          provider: 'aws'         },
+    { re: /^OPENAI_MODEL[ \t]*=[ \t]*(.+)$/m,          provider: 'openai'      },
+    { re: /^ANTHROPIC_MODEL[ \t]*=[ \t]*(.+)$/m,        provider: 'anthropic'   },
+    { re: /^GEMINI_MODEL[ \t]*=[ \t]*(.+)$/m,           provider: 'google'      },
+    { re: /^MISTRAL_MODEL[ \t]*=[ \t]*(.+)$/m,          provider: 'mistral'     },
+    { re: /^COHERE_MODEL[ \t]*=[ \t]*(.+)$/m,           provider: 'cohere'      },
+    { re: /^(?:HF_MODEL|HUGGINGFACE_MODEL)[ \t]*=[ \t]*(.+)$/m, provider: 'huggingface' },
+    { re: /^MODEL_(?:ID|NAME)[ \t]*=[ \t]*(.+)$/m,      provider: 'unknown'     },
+    { re: /^BEDROCK_MODEL[ \t]*=[ \t]*(.+)$/m,          provider: 'aws'         },
 ];
 
 /**
@@ -185,12 +185,12 @@ function parseHFConfig(filePath) {
         const raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
         if (!Object.keys(raw).some(k => HF_CONFIG_SIGNALS.has(k))) return null;
         return {
-            modelId:             text(raw._name_or_path),
+            modelId:             linkAddress(text(raw._name_or_path)),
             modelType:           text(raw.model_type),
             architectures:       names(raw.architectures),
             transformersVersion: text(raw.transformers_version),
             torchDtype:          text(raw.torch_dtype),
-            datasets:            names(raw.datasets),
+            datasets:            names(raw.datasets).map(linkAddress).filter(Boolean),
             // Pillar 1: architecture & parameters
             precision:           text(raw.torch_dtype)
                                     || (number(raw.quantization_config?.bits) ? `${raw.quantization_config.bits}-bit` : null),
@@ -310,7 +310,7 @@ function scanEnvFilesForModels(envFiles) {
         for (const { re, provider } of ENV_MODEL_VARS) {
             const m = re.exec(src);
             if (m) {
-                const modelId = m[1].replace(/^["'\s]+|["'\s]+$/g, '').split('#')[0].trim();
+                const modelId = linkAddress(m[1].slice(0, 300).split('#')[0].replace(/^["'\s]+|["'\s]+$/g, ''));
                 if (modelId) out.push({ modelId, provider, sourceFile: fp });
             }
         }

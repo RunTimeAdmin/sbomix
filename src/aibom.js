@@ -203,8 +203,10 @@ const THREATS = {
 
 // ── HuggingFace Hub metadata fetch ───────────────────────────────────────────
 
+const HUB_ID = /^[\w.-]*\w[\w.-]*\/[\w.-]+$/;   // not a folder or a link
+
 async function fetchHFMeta(modelId, { timeout = 8000 } = {}) {
-    if (!modelId || !modelId.includes('/')) return null;
+    if (!HUB_ID.test(modelId)) return null;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeout);
     try {
@@ -240,7 +242,7 @@ async function fetchHFMeta(modelId, { timeout = 8000 } = {}) {
 // Fetch and parse a model's README.md model card → CycloneDX considerations.
 // Returns provider-authored governance text (use cases, limitations, ethics).
 async function fetchHFConsiderations(modelId, { timeout = 8000 } = {}) {
-    if (!modelId || !modelId.includes('/')) return null;
+    if (!HUB_ID.test(modelId)) return null;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeout);
     try {
@@ -311,7 +313,7 @@ function makeDatasetComponent(datasetId) {
 
 // Pillar 4: an MCP server the agent can call.
 function makeMCPComponent(server) {
-    const ver = (server.args.find(a => /@[\d]/.test(a)) || '').split('@').pop() || 'unpinned';
+    const ver = server.version || 'unpinned';
     return {
         type: 'application', name: `mcp:${server.name}`, version: ver,
         ecosystem: 'ai',
