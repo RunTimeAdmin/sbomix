@@ -5,15 +5,19 @@
  * One Component = one package (direct or transitive).
  */
 
+// Values from outside can be of any type, also where the format has a text.
+const text = (value) => (typeof value === 'string' && value ? value.toWellFormed() : null);
+// The names in a field that can hold one, or a list of names or of { name }
+const names = (value) => [value].flat().map((v) => text(v?.name ?? v)).filter((name) => /[^/]/.test(name ?? ''));
+
 // A git or tarball link in place of a name or version can hold an access token, so no
 // link goes into the SBOM. A package without a version counts as not checked.
 // Composer's "dev-feature/login" is a branch.
-const isLink = (text) => /[/@]/.test(text) && !/^dev-[^@:?]*$/.test(text);
-// Lock files have text everywhere, but a broken one can have anything
-const isText = (value) => typeof value === 'string' && value !== '';
-const safeVersion = (version) => (!isText(version) || isLink(version) ? 'unknown' : version);
+const isLink = (version) => /[/@]/.test(version) && !/^dev-[^@:?]*$/.test(version);
+// CycloneDX allows 1,024 characters
+const safeVersion = (version) => (!text(version) || version.length > 1024 || isLink(version) ? 'unknown' : version);
 function safeName(name) {
-    if (!isText(name)) return 'unknown';
+    if (!text(name)) return 'unknown';
     if (!name.includes('//')) return name;
     const before = /^@?[^@]*/.exec(name)[0];   // "lib@git+https://..." -> "lib"
     return before.includes('//') ? 'unknown' : before;
@@ -113,7 +117,7 @@ function createComponent(opts) {
     const { ecosystem } = opts;
     const name    = safeName(opts.name);
     // The version of a package that nobody can name says nothing, and would count as checked
-    const version = isText(opts.name) ? safeVersion(opts.version) : UNKNOWN;
+    const version = name === UNKNOWN && opts.name !== UNKNOWN ? UNKNOWN : safeVersion(opts.version);
     const purl = makePurl(ecosystem, name, version);
     const hashes = [
         ...(opts.hashes || []),
@@ -126,11 +130,11 @@ function createComponent(opts) {
         ecosystem,
         purl,
         scope: opts.scope || 'required',
-        licenses: (opts.licenses || []).filter(isText),
+        licenses: (opts.licenses || []).filter(text),
         hashes,
         dependsOn: opts.dependsOn || [],
-        description: isText(opts.description) ? opts.description : '',
-        homepage: isText(opts.homepage) ? opts.homepage : '',
+        description: text(opts.description) || '',
+        homepage: text(opts.homepage) || '',
         ...(opts.localPath && { properties: [{ name: LOCAL_PATH, value: safeName(opts.localPath) }] }),
     };
 }
@@ -144,4 +148,4 @@ const isLocal = (comp) => Array.isArray(comp?.properties) && comp.properties.som
 // it counts as not checked, so the scan doesn't look complete.
 const unreadPart = (ecosystem) => createComponent({ name: UNKNOWN, version: UNKNOWN, ecosystem });
 
-module.exports = { createComponent, unreadPart, isLocal, makePurl, parseIntegritySRI, hexHashes, UNKNOWN, EXACT };
+module.exports = { text, names, createComponent, unreadPart, isLocal, makePurl, parseIntegritySRI, hexHashes, UNKNOWN, EXACT };

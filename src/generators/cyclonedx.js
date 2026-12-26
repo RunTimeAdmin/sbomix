@@ -185,6 +185,7 @@ function deriveModelArchitecture(architectures = []) {
 
 // Task tag → human-readable task label, matching the modelCard convention.
 const TASK_LABELS = {
+    __proto__: null,
     'text-generation': 'Text Generation', 'text2text-generation': 'Text-to-Text Generation',
     'fill-mask': 'Masked Language Modeling', 'text-classification': 'Text Classification',
     'token-classification': 'Token Classification', 'question-answering': 'Question Answering',

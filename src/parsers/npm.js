@@ -43,9 +43,10 @@ function parseV3(data) {
         if (at === 0 || path[at - 1] === '/') folderAt(path.slice(0, at)).packages.push([path.slice(at + 'node_modules/'.length), comp]);
     };
 
-    for (const [path, pkg] of Object.entries(packages)) {
+    for (const [path, entry] of Object.entries(packages)) {
         if (path === '') continue;
-        if (pkg.link && !pkg.version) {   // to a package of the project's own
+        const pkg = entry && typeof entry === 'object' ? entry : {};   // a text has a `link` function of its own
+        if (pkg.link && !pkg.version && typeof pkg.resolved === 'string') {   // to a package of the project's own
             links.push([path, pkg.resolved]);
             continue;
         }

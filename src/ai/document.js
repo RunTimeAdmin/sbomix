@@ -93,7 +93,7 @@ function slimComponent(c) {
     return {
         name: c.name, version: c.version, purl: c.purl,
         type: c.type, role: c.aiMetadata?.role,
-        source: c.aiMetadata?.source, license: c.licenses?.[0] || null,
+        source: c.aiMetadata?.source, license: c.licenses?.join(', ') || null,
         hashes: c.hashes || [],
         aiMetadata: c.aiMetadata || {},
     };

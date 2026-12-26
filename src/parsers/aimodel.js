@@ -17,6 +17,7 @@
 const fs     = require('fs');
 const path   = require('path');
 const crypto = require('crypto');
+const { text, names } = require('../component');
 
 // Default ceiling for full-file weight hashing. Files above this are recorded
 // with size only (hashing a multi-GB checkpoint would dominate scan time).
@@ -173,10 +174,7 @@ function detectAIArtifacts(dir, { maxDepth = 4 } = {}) {
     return out;
 }
 
-const text = (value) => (typeof value === 'string' && value ? value : null);
-
-// The names in a field that can hold one, or a list of names or of { name }
-const names = (value) => [value].flat().map((v) => text(v?.name ?? v)).filter(Boolean);
+const number = (value) => (Number.isFinite(value) ? value : null);
 
 /**
  * Parse a HuggingFace config.json.
@@ -190,19 +188,19 @@ function parseHFConfig(filePath) {
             modelId:             text(raw._name_or_path),
             modelType:           text(raw.model_type),
             architectures:       names(raw.architectures),
-            transformersVersion: raw.transformers_version || null,
-            torchDtype:          raw.torch_dtype   || null,
+            transformersVersion: text(raw.transformers_version),
+            torchDtype:          text(raw.torch_dtype),
             datasets:            names(raw.datasets),
             // Pillar 1: architecture & parameters
-            precision:           raw.torch_dtype || raw.quantization_config?.bits
-                                    ? (raw.torch_dtype || `${raw.quantization_config.bits}-bit`) : null,
-            quantization:        raw.quantization_config?.quant_method
+            precision:           text(raw.torch_dtype)
+                                    || (number(raw.quantization_config?.bits) ? `${raw.quantization_config.bits}-bit` : null),
+            quantization:        text(raw.quantization_config?.quant_method)
                                     || (raw.quantization_config ? 'quantized' : null),
-            hiddenSize:          raw.hidden_size  || null,
-            numLayers:           raw.num_hidden_layers || raw.n_layer || null,
-            numAttentionHeads:   raw.num_attention_heads || raw.n_head || null,
-            vocabSize:           raw.vocab_size   || null,
-            contextLength:       raw.max_position_embeddings || raw.n_positions || null,
+            hiddenSize:          number(raw.hidden_size) || null,
+            numLayers:           number(raw.num_hidden_layers) || number(raw.n_layer) || null,
+            numAttentionHeads:   number(raw.num_attention_heads) || number(raw.n_head) || null,
+            vocabSize:           number(raw.vocab_size) || null,
+            contextLength:       number(raw.max_position_embeddings) || number(raw.n_positions) || null,
             paramCountEstimate:  estimateParams(raw),
         };
     } catch { return null; }
@@ -211,7 +209,7 @@ function parseHFConfig(filePath) {
 // Rough parameter-count estimate from transformer config dimensions, when the
 // model card doesn't state it. Order-of-magnitude only; labeled as estimate.
 function estimateParams(cfg) {
-    const h = cfg.hidden_size, l = cfg.num_hidden_layers || cfg.n_layer, v = cfg.vocab_size;
+    const h = number(cfg.hidden_size), l = number(cfg.num_hidden_layers) || number(cfg.n_layer), v = number(cfg.vocab_size);
     if (!h || !l) return null;
     // ~ embeddings + per-layer (attention 4·h² + MLP ~8·h²) ≈ 12·l·h² + 2·v·h
     const est = 12 * l * h * h + 2 * (v || 0) * h;
@@ -328,6 +326,4 @@ module.exports = {
     scanPythonFilesForModelIds,
     scanEnvFilesForModels,
     AI_PYTHON_PACKAGES,
-    text,
-    names,
 };

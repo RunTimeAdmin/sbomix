@@ -12,6 +12,8 @@
  * Pure and offline-testable: takes README text, returns structured considerations.
  */
 
+const { text } = require('../component');
+
 const MAX_ITEMS      = 8;     // cap items per category
 const MAX_ITEM_CHARS = 300;   // trim long bullets
 
@@ -117,17 +119,13 @@ function parseModelCardMarkdown(md) {
  * `model-index` block (frontmatter / cardData). Provider-reported, not invented.
  */
 function metricsFromModelIndex(modelIndex) {
-    if (!Array.isArray(modelIndex)) return null;
+    const list = (value) => (Array.isArray(value) ? value : []);
     const metrics = [];
-    for (const entry of modelIndex) {
-        for (const res of (entry.results || [])) {
-            for (const m of (res.metrics || [])) {
-                if (m.type && m.value !== undefined) {
-                    metrics.push({
-                        type: String(m.name || m.type),
-                        value: String(m.value),
-                    });
-                }
+    for (const entry of list(modelIndex)) {
+        for (const res of list(entry?.results)) {
+            for (const m of list(res?.metrics)) {
+                const type = text(m?.type) && (text(m.name) || m.type);
+                if (type && m.value !== undefined && typeof m.value !== 'object') metrics.push({ type, value: String(m.value) });
             }
         }
     }
