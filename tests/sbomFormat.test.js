@@ -139,6 +139,70 @@ test('an advisory for two packages has an id for each', () => {
     assert.deepEqual(sbom.cyclonedx.vulnerabilities.map((v) => [v.id, v.affects[0].ref]), [['GHSA-1', 'pkg:npm/a@1.0.0'], ['GHSA-1', 'pkg:npm/b@1.0.0']]);
 });
 
+// The links between packages, by name and version, the same in both files
+async function linksOf(file, content) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sbomix-format-'));
+    try {
+        fs.writeFileSync(path.join(dir, file), content);
+        const sbom = await generateFromDirectory(dir, { vulns: false, licenses: false, docker: false, aibom: false });
+        assertValid(sbom);
+        const short = (purl) => purl.replace(/^pkg:\w+\//, '');
+        const names = new Map(sbom.spdx.packages.map((p) => [p.SPDXID, short(p.externalRefs[0].referenceLocator)]));
+        const links = sbom.cyclonedx.dependencies.flatMap((d) => d.dependsOn.map((to) => `${short(d.ref)} > ${short(to)}`)).sort();
+        assert.deepEqual(sbom.spdx.relationships.filter((r) => r.relationshipType === 'DEPENDS_ON')
+            .map((r) => `${names.get(r.spdxElementId)} > ${names.get(r.relatedSpdxElement)}`).sort(), links);
+        return links;
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+}
+
+test('Cargo.lock: a dependency without a version is the only package with that name', async () => {
+    const pkg = (name, version, ...dependencies) => `[[package]]\nname = "${name}"\nversion = "${version}"\ndependencies = ${JSON.stringify(dependencies)}\n`;
+    assert.deepEqual(await linksOf('Cargo.lock', ['version = 4\n',
+        pkg('app', '0.1.0', 'serde', 'syn 1.0.0', 'syn 2.0.0 (registry+https://github.com/rust-lang/crates.io-index)', 'gone'),
+        pkg('serde', '1.0.193', 'syn 2.0.0'), pkg('syn', '1.0.0'), pkg('syn', '2.0.0'),
+    ].join('\n')), ['app@0.1.0 > serde@1.0.193', 'app@0.1.0 > syn@1.0.0', 'app@0.1.0 > syn@2.0.0', 'serde@1.0.193 > syn@2.0.0']);
+});
+
+test('poetry.lock: names can be written in several ways, and optional packages can be missing', async () => {
+    assert.deepEqual(await linksOf('poetry.lock', `
+[[package]]
+name = "requests"
+version = "2.31.0"
+[package.dependencies]
+python = ">=3.8"
+Typing_Extensions = ">=4"
+"zope.interface" = "*"
+PySocks = {version = ">=1.5.6", optional = true}
+
+[[package]]
+name = "typing-extensions"
+version = "4.9.0"
+
+[[package]]
+name = "zope-interface"
+version = "6.1"
+`), ['requests@2.31.0 > typing-extensions@4.9.0', 'requests@2.31.0 > zope-interface@6.1']);
+});
+
+test('yarn.lock: a dependency without an entry gets no link', async () => {
+    assert.deepEqual(await linksOf('yarn.lock', `# yarn lockfile v1
+
+
+a@^1.0.0:
+  version "1.0.0"
+  resolved "https://registry.yarnpkg.com/a/-/a-1.0.0.tgz#${'a'.repeat(40)}"
+  dependencies:
+    b "^2.0.0"
+    gone "^4.0.0"
+
+b@^2.0.0:
+  version "2.0.1"
+  resolved "https://registry.yarnpkg.com/b/-/b-2.0.1.tgz#${'b'.repeat(40)}"
+`), ['a@1.0.0 > b@2.0.1']);
+});
+
 test('packages with similar names have their own SPDX ids and links', () => {
     const names = ['string_decoder', 'string-decoder', 'string--decoder', `${'x'.repeat(200)}1`, `${'x'.repeat(200)}2`];
     const app = npm('app', { dependsOn: names.map((n) => npm(n).purl) });
@@ -189,7 +253,7 @@ test('AI models, datasets, MCP servers and prompts give valid SBOMs', () => {
         const model = components.find((c) => c.aiMetadata?.datasets?.length);
         Object.assign(model, { licenses: ['llama3'], aiMetadata: { ...model.aiMetadata, pipeline: 'text-generation', quantization: 'Q4' }, modelCard: {
             ...parseModelCardMarkdown('# M\n## Intended Use\n- Chat\n## Limitations\n- May be wrong\n## Bias, Risks, and Limitations\nBiased.'),
-            quantitativeAnalysis: metricsFromModelIndex([{ results: [{ metrics: [{ type: 'accuracy', name: 'MMLU', value: 68.4 }] }] }]),
+            quantitativeAnalysis: metricsFromModelIndex([{ results: [{ metrics: [{ type: 'accuracy', name: 'MMLU', value: 68.4 }, { type: 'f1', value: 0.91 }] }] }]),
         } });
         const sbom = generate(components);
         assertValid(sbom);

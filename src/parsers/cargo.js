@@ -17,11 +17,12 @@ function parseCargoLock(filePath) {
     const data = parseToml(raw);
     const packages = data.package || [];
 
-    // Build name+version -> purl map for dependency resolution
+    // Build "name" and "name version" -> purl map for dependency resolution
     const index = new Map();
     for (const pkg of packages) {
-        const key = `${pkg.name}@${pkg.version}`;
-        index.set(key, makePurl('cargo', pkg.name, pkg.version));
+        const purl = makePurl('cargo', pkg.name, pkg.version);
+        index.set(pkg.name, purl);
+        index.set(`${pkg.name} ${pkg.version}`, purl);
     }
 
     return packages.map((pkg) => {
@@ -31,14 +32,11 @@ function parseCargoLock(filePath) {
             hashes.push({ alg: 'SHA-256', content: pkg.checksum });
         }
 
-        // dependencies: array of "name version" or "name version (registry)" strings
-        const dependsOn = (pkg.dependencies || []).map((dep) => {
-            const parts = dep.split(/\s+/);
-            const depName = parts[0];
-            const depVersion = parts[1] || '';
-            const key = `${depName}@${depVersion}`;
-            return index.get(key) || makePurl('cargo', depName, depVersion);
-        });
+        // dependencies: "name" when there is one version of it, "name version" or
+        // "name version (registry)" when there are more
+        const dependsOn = (pkg.dependencies || [])
+            .map((dep) => index.get(dep.split(/\s+/).slice(0, 2).join(' ')))
+            .filter(Boolean);
 
         return createComponent({
             name: pkg.name,

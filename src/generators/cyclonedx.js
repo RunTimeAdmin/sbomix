@@ -345,9 +345,10 @@ function deriveAgenticAuthority(meta) {
 function buildDependencies(components) {
     // CycloneDX dependencies: { ref: purl, dependsOn: [purl, ...] }
     // Include every component even if it has no deps (explicit empty array = leaf node)
+    const refs = new Set(components.map((c) => c.purl));
     return components.map((comp) => ({
         ref: comp.purl,
-        dependsOn: comp.dependsOn || [],
+        dependsOn: (comp.dependsOn || []).filter((purl) => refs.has(purl)),
     }));
 }
 

@@ -126,9 +126,6 @@ function metricsFromModelIndex(modelIndex) {
                     metrics.push({
                         type: String(m.name || m.type),
                         value: String(m.value),
-                        ...(typeof m.value === 'number' && m.value <= 1
-                            ? { resolution: { type: 'normalized' } }
-                            : {}),
                     });
                 }
             }
