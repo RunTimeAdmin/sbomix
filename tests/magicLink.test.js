@@ -92,7 +92,7 @@ test('the click from the confirm page signs in and clears the confirm cookie', a
     assert.strictEqual(r.status, 303);
     assert.strictEqual(r.headers.get('location'), '/dashboard');
     const cookies = r.headers.getSetCookie();
-    assert.ok(cookies.some((c) => /^__Host-sbomix_session=[0-9a-f]{64}; HttpOnly; Secure; SameSite=Strict/.test(c)));
+    assert.ok(cookies.some((c) => /^__Host-sbomix_session=[0-9a-f]{64}; HttpOnly; Secure; SameSite=Strict; Max-Age=86400; Path=\/$/.test(c)));
     assert.ok(cookies.some((c) => /^__Host-sbomix_login=; .*Max-Age=0/.test(c)));
     assert.ok(used() && session());
 
