@@ -195,7 +195,7 @@ async function generateFromDirectory(dir, opts = {}) {
                 keys:           opts.signingKeys || null,
                 agentic:        aiBOM.agentic || null,
             });
-            if (cyclonedx) attachToCycloneDX(cyclonedx, aiBomDocument);
+            if (cyclonedx) attachToCycloneDX(cyclonedx, aiBomDocument, opts.signingKeys);
         } catch (e) {
             console.warn(`[sbomix] AI BOM attestation warning: ${e.message}`);
         }
@@ -344,10 +344,11 @@ function makeContainerComponent(img) {
     const tag     = img.tag || null;
     const digest  = img.digest || null;
     const version = tag || digest || 'unknown';
-    // PURL spec: pkg:docker/<name>@<tag-or-digest>
+    // PURL spec: pkg:docker/<name>@<tag-or-digest>. A tag can move, so "node:18" and
+    // "node:18@sha256:..." are two images.
     // Official Docker Hub images (no slash) are under the 'library' namespace
     const purlName = img.name.includes('/') ? img.name : `library/${img.name}`;
-    const purl = `pkg:docker/${purlName}@${version}`;
+    const purl = `pkg:docker/${purlName}@${digest || version}`;
     return {
         type: 'container',
         name: img.name,
@@ -375,8 +376,10 @@ function makeContainerComponent(img) {
  */
 function computeQualityScore(components, lockFiles, withTree) {
     // Only score library components — container and AI components are tracked separately
-    const libs = components.filter((c) => c.ecosystem !== 'container' && c.ecosystem !== 'ai');
+    let libs = components.filter((c) => c.ecosystem !== 'container' && c.ecosystem !== 'ai');
     if (!libs.length) return 0;
+    // The project's own packages have no checksum anywhere, so they only count if there is nothing else.
+    if (!libs.every(isLocal)) libs = libs.filter((c) => !isLocal(c));
 
     let withPurl = 0, withHash = 0, withLicense = 0;
 

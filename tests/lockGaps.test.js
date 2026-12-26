@@ -79,7 +79,7 @@ describe('Go modules', () => {
             ['app', 'app/lib', noRelease], ['github.com/a/b', 'lib', noRelease], ['k8s.io/kubernetes', 'k8s.io/api', 'v0.0.0']]) {
             assert.deepEqual(inFolder(main, name, version), [], `${main} ${name}`);
         }
-        for (const [main, name] of [['github.com/a/b', 'github.com/a/c'], ['github.com/a/b', 'github.com/a/b2'], ['example.com/app', 'example.com/app2'], ['example.com/app', 'golang.org/x/net']]) {
+        for (const [main, name] of [['github.com/a/b', 'github.com/a/c'], ['github.com/a/b', 'github.com/a/b2'], ['codeberg.org/a/b', 'codeberg.org/a/c'], ['golang.org/x/tools', 'golang.org/x/net'], ['example.com/app', 'example.com/app2'], ['example.com/app', 'golang.org/x/net']]) {
             assert.deepEqual(inFolder(main, name, noRelease), [`${name}@unknown`], `${main} ${name}`);
         }
 
@@ -149,6 +149,8 @@ test('Pipfile.lock', () => {
     const lock = { default: { a: { version: '==1.0' }, b: { version: '*' }, c: { git: 'https://SECRET@example.com/c.git', ref: 'abc' }, d: { editable: true, path: '.' }, e: { path: './vendor/e.whl' } }, develop: { f: { version: '==2.0' } } };
     assert.deepEqual(list({ 'Pipfile.lock': JSON.stringify(lock) }), ['a@1.0', 'b@unknown', 'c@unknown', 'e@unknown', 'f@2.0']);
     assert.deepEqual(list({ 'Pipfile.lock': JSON.stringify({ default: { a: { path: './vendor/a.txz' }, b: { path: './b' } } }) }), ['a@unknown']);
+    const categories = { _meta: { sources: [{ name: 'pypi' }] }, default: { a: { version: '==1.0' } }, develop: { b: { version: '==1.0' } }, docs: { c: { version: '==1.0' } }, constructor: { d: { version: '==1.0' } } };
+    assert.deepEqual(parse({ 'Pipfile.lock': JSON.stringify(categories) }).map((c) => [c.name, c.scope]), [['a', 'required'], ['b', 'dev'], ['c', 'optional'], ['d', 'optional']]);
 });
 
 test('pom.xml', () => {
@@ -163,6 +165,11 @@ test('pom.xml', () => {
     assert.deepEqual(pom(dep({ groupId: '${project.groupId}', artifactId: a, version: '${project.version}' })), ['org.me/lib@3.10'], 'from the parent');
     assert.deepEqual(pom(dep({ artifactId: a, version: '1' })), [NOT_READ]);
     assert.deepEqual(pom(`${dep({ groupId: g, artifactId: a, version: '1.0' })}\n<<<<<<< HEAD\n`), ['org.x/lib@1.0', NOT_READ]);
+    assert.deepEqual(pom(dep({ groupId: g, artifactId: 'log4j&#45;core', version: '2.14&#x2E;1' })), ['org.x/log4j-core@2.14.1']);
+    // Only "[1.2]" names one version.
+    for (const [version, listed] of [['[1.2]', '1.2'], ['[1.2,2.0)', 'unknown'], ['(,1.0],[1.2,)', 'unknown'], ['[1.2,1.2]', 'unknown'], ['LATEST', 'unknown'], ['RELEASE', 'unknown'], ['1.2-RELEASE', '1.2-RELEASE']]) {
+        assert.deepEqual(pom(dep({ groupId: g, artifactId: a, version })), [`org.x/lib@${listed}`], version);
+    }
     assert.throws(() => pom('').concat(list({ 'pom.xml': 'some text' })), /not a pom.xml/);
 });
 
@@ -318,7 +325,7 @@ describe('package-lock.json and yarn.lock', () => {
         assert.deepEqual(v3('node_modules/lib', { resolved: 'git+ssh://git@github.com/a/lib.git#abc' }), ['lib@unknown']);
         assert.deepEqual(v3('node_modules/lib', {}), ['lib@unknown']);
         assert.deepEqual(v3('node_modules/lib', { link: true, resolved: 'packages/lib' }), []);
-        assert.deepEqual(v3('packages/lib', {}), []);
+        assert.deepEqual(v3('packages/lib', {}), ['lib@unknown'], 'one of the project\'s own');
         for (const key of ['node_modules/./minimist', 'node_modules/x/../minimist', 'node_modules/minimist/.', 'node_modules\\minimist', 'x\\..\\node_modules\\minimist']) {
             assert.deepEqual(v3(key, { version: '1.2.5' }).map((p) => p.endsWith('@unknown')), [true], key);
         }

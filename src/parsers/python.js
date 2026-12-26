@@ -59,7 +59,11 @@ function parsePipfileLock(filePath) {
     const data = JSON.parse(raw);
     const components = [];
 
-    for (const [scope, pkgs] of [['required', data.default || {}], ['dev', data.develop || {}]]) {
+    // A project can have categories of its own, next to "default" and "develop".
+    const scopes = { __proto__: null, default: 'required', develop: 'dev' };
+    for (const [category, pkgs] of Object.entries(data)) {
+        if (category === '_meta') continue;
+        const scope = scopes[category] || 'optional';
         for (const [name, info] of Object.entries(pkgs)) {
             if (name === '_meta') continue;
             if (!info.version && isOwnFolder(info.path || '')) continue;

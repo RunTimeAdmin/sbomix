@@ -64,7 +64,7 @@ function parseV3(data) {
             version: isOdd ? UNKNOWN : pkg.version,
             resolved: pkg.resolved,
         });
-        if (!version && !isInstalled) continue;
+        if (!version && !isInstalled && !isOwn) continue;
 
         if (byPath.has(path)) continue; // dedupe hoisted copies
         const scope = pkg.dev ? 'dev' : (pkg.optional ? 'optional' : 'required');
@@ -82,7 +82,8 @@ function parseV3(data) {
             localPath: isOwn ? path : undefined,
         });
         byPath.set(path, comp);
-        const requires = { ...(pkg.dependencies || {}), ...(pkg.optionalDependencies || {}) };
+        // npm installs the devDependencies of the project's own packages only.
+        const requires = { ...pkg.dependencies, ...pkg.optionalDependencies, ...(isOwn && pkg.devDependencies) };
         Object.assign(folderAt(`${path}/`), { comp, requires });
         install(path, comp);
     }

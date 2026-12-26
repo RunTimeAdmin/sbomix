@@ -88,15 +88,16 @@ test("the project's own packages have their real names, and are linked to each o
         'packages/app/node_modules/utils': link('vendor/utils'),
         'packages/app/node_modules/x': link('apps/noversion'),
         'packages/app/node_modules/gone': link('no/such/folder'),
-        'packages/utils': pkg('2.0.0'),
+        'packages/utils': { ...pkg('2.0.0'), devDependencies: { x: '*', gone: '*' } },
         'vendor/utils': { name: 'utils', version: '3.0.0' },
     }), {
         'outside-pkg@6.0.0': [],
         'x@1.0.0': ['@own/x@0.0.1'],
         '@own/x@0.0.1': [],
         'odd-folder@1.1.0': ['utils@2.0.0', 'outside-pkg@6.0.0'],
-        '@acme/app@1.0.0': ['@own/x@0.0.1', 'utils@3.0.0'],
-        'utils@2.0.0': [],
+        '@acme/app@1.0.0': ['@own/x@0.0.1', 'noversion@unknown', 'utils@3.0.0', 'noversion@unknown'],
+        'noversion@unknown': ['utils@2.0.0'],
+        'utils@2.0.0': ['x@1.0.0'],
         'utils@3.0.0': [],
     });
     for (const name of ['a b', '', 1, null, {}, '../x']) {
