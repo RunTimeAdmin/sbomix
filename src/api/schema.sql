@@ -77,6 +77,8 @@ CREATE TABLE sboms (
 );
 
 -- ── Components (normalised per org, deduplicated by purl) ─────────────────────
+-- An org's own package can have the name and version of a public one. It has a row of its
+-- own (is_own), so it never shows the vulnerabilities of the public package. See migrate_012.
 CREATE TABLE components (
     id         UUID    PRIMARY KEY DEFAULT gen_random_uuid(),
     org_id     UUID    NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
@@ -85,7 +87,8 @@ CREATE TABLE components (
     version    TEXT    NOT NULL,
     ecosystem  TEXT    NOT NULL,
     license    TEXT,
-    UNIQUE (org_id, purl)
+    is_own     BOOLEAN NOT NULL DEFAULT FALSE,
+    UNIQUE (org_id, purl, is_own)
 );
 
 -- ── SBOM ↔ Component (many-to-many) ──────────────────────────────────────────

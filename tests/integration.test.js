@@ -269,6 +269,53 @@ test('ingest: repeated purls and repeated advisories are stored once instead of 
     }
 });
 
+test("ingest: an org's own package doesn't share a row with a public one of the same name and version", async (t) => {
+    if (!dbAvailable) return t.skip('Postgres unavailable');
+    const { orgId } = await createTestOrg();
+    await db.query(`UPDATE organizations SET plan = 'team', subscription_status = 'active' WHERE id = $1`, [orgId]);
+    const appsRepo = require('../src/api/repositories/appsRepo');
+    const { executeIngestTx } = require('../src/api/services/ingestService');
+    const { osvEnrichAsync } = require('../src/api/services/postIngestAnalysis');
+    t.mock.method(global, 'fetch', async (url) => ({ ok: true, json: async () => (String(url).endsWith('/querybatch')
+        ? { results: [{ vulns: [{ id: 'GHSA-public-1' }] }] }
+        : { id: 'GHSA-public-1', severity: [{ type: 'CVSS_V3', score: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H' }] }) }));
+
+    const purl = 'pkg:npm/utils@1.0.0';
+    const installed = { type: 'library', name: 'utils', version: '1.0.0', purl, licenses: [{ license: { id: 'MIT' } }] };
+    const own = { ...installed, licenses: [{ license: { name: 'UNLICENSED' } }], properties: [{ name: 'sbomix:localPath', value: 'packages/utils' }] };
+    const push = async (app, components, vulnerabilities = []) => {
+        const cyclonedx = { bomFormat: 'CycloneDX', specVersion: '1.6', version: 1, components, vulnerabilities };
+        const client = await db.pool.connect();
+        try {
+            await client.query('BEGIN');
+            const { sbomId, purlToCompId, appId } = await executeIngestTx(client, orgId, app, { version: '1', cyclonedx, stats: {} });
+            await client.query('COMMIT');
+            await osvEnrichAsync(orgId, components, purlToCompId, sbomId);
+            const vulns = await appsRepo.getVulns(db, orgId, appId, { limit: 10, offset: 0 });
+            const { rows: [counts] } = await db.query('SELECT component_count, vulnerability_count, critical_count FROM app_latest_sboms WHERE app_id = $1', [appId]);
+            return [vulns.map((v) => v.osv_id), ...Object.values(counts)];
+        } catch (e) {
+            await client.query('ROLLBACK');
+            throw e;
+        } finally {
+            client.release();
+        }
+    };
+    const rows = async () => (await db.query('SELECT purl, license, is_own FROM components WHERE org_id = $1 ORDER BY is_own', [orgId])).rows;
+
+    for (const round of [1, 2]) {
+        assert.deepStrictEqual(await push('uses-public', [installed]), [['GHSA-public-1'], 1, 1, 1], `round ${round}`);
+        assert.deepStrictEqual(await push('has-own', [own]), [[], 1, 0, 0], `round ${round}`);
+        assert.deepStrictEqual(await rows(), [{ purl, license: 'MIT', is_own: false }, { purl, license: 'UNLICENSED', is_own: true }]);
+    }
+    // One app with both, in either order, has the public one.
+    assert.deepStrictEqual(await push('has-both', [own, installed]), [['GHSA-public-1'], 1, 1, 1]);
+    assert.deepStrictEqual(await push('has-both', [installed, own]), [['GHSA-public-1'], 1, 1, 1]);
+
+    const found = await appsRepo.searchByCveOrOsv(db, orgId, 'GHSA-public-1', { limit: 10, offset: 0 });
+    assert.deepStrictEqual(found.map((f) => f.app).sort(), ['has-both', 'uses-public']);
+});
+
 test('ingest: a row stored without a severity gets one from OSV, and a push without ratings keeps it', async (t) => {
     if (!dbAvailable) return t.skip('Postgres unavailable');
     const { orgId } = await createTestOrg();
