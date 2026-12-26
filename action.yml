@@ -164,19 +164,20 @@ runs:
         SBOMIX_API_URL: ${{ inputs.api-url }}
         SBOMIX_API_KEY: ${{ inputs.api-key }}
         SCAN_OUT: ${{ inputs.output-dir }}
+        SCAN_FORMAT: ${{ inputs.format }}
         # Branch names are attacker-chosen text (a$(curl...) is a valid ref), so
         # they come in through env, never pasted into the script.
         REF_NAME: ${{ github.ref_name }}
       run: |
-        if [ ! -f "$SCAN_OUT/bom.cyclonedx.json" ]; then
+        # An SBOM this format doesn't write can still be there from before the scan.
+        if [ "$SCAN_FORMAT" = "spdx" ] || [ ! -f "$SCAN_OUT/bom.cyclonedx.json" ]; then
           echo "::error title=SBOMix upload failed::The API needs the CycloneDX file. Set format to both or cyclonedx."
           exit 1
         fi
 
-        # Not every format setting writes these two.
         EXTRA_ARGS=()
         EXTRA_FIELDS=""
-        if [ -f "$SCAN_OUT/bom.spdx.json" ]; then
+        if [ "$SCAN_FORMAT" != "cyclonedx" ] && [ -f "$SCAN_OUT/bom.spdx.json" ]; then
           EXTRA_ARGS+=(--slurpfile spdx "$SCAN_OUT/bom.spdx.json")
           EXTRA_FIELDS+="spdx:\$spdx[0],"
         fi

@@ -39,11 +39,14 @@ function fromOwnPage(req) {
     if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return true;
     const site   = req.headers['sec-fetch-site'];
     const origin = req.headers.origin;
-    if (origin && origin === process.env.CORS_ORIGIN) return true;
+    // 'null' is a sandboxed page, and also what an APP_URL without https:// parses to.
+    const ours = [process.env.CORS_ORIGIN, URL.parse(process.env.APP_URL || '')?.origin];
+    if (origin && origin !== 'null' && ours.includes(origin)) return true;
     if (site) return site === 'same-origin' || site === 'none';
     if (!origin) return true;
     // Older browsers, and pages served without TLS.
-    try { return new URL(origin).host === req.headers.host; } catch { return false; }
+    const host = URL.parse(origin)?.host;
+    return !!host && host === req.headers.host;
 }
 
 function requireScope(scope) {

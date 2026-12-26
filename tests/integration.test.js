@@ -1019,6 +1019,13 @@ test('scan: overlong repo or ref is a 400 before anything is queued', async (t) 
 
 // ── Email verification tokens (S-16) ─────────────────────────────────────────
 
+// The answer comes before the mail, so a test has to wait for it.
+async function firstMail(sent) {
+    for (let i = 0; !sent.length && i < 500; i++) await new Promise((r) => setTimeout(r, 10));
+    assert.strictEqual(sent.length, 1);
+    return sent[0];
+}
+
 test('registration: the verification token is stored as an HMAC, and the emailed link still works', async (t) => {
     if (!dbAvailable) return t.skip('Postgres unavailable');
     const crypto = require('crypto');
@@ -1035,7 +1042,7 @@ test('registration: the verification token is stored as an HMAC, and the emailed
             body: JSON.stringify({ email, orgName: 'Verify Test Org' }),
         });
         assert.strictEqual(reg.status, 200);
-        const token = sent[0].html.match(/\/verify\?token=([0-9a-f]{64})/)[1];
+        const token = (await firstMail(sent)).html.match(/\/verify\?token=([0-9a-f]{64})/)[1];
 
         const { rows: [row] } = await db.query('SELECT token FROM email_verifications WHERE email = $1', [email]);
         assert.notStrictEqual(row.token, token, 'the emailed token is not stored');
@@ -1094,6 +1101,7 @@ test('resend-key: emails a sign-in link and creates no API key', async (t) => {
         const before = await keyCount();
         const r = await resend(email);
         assert.strictEqual(r.status, 200);
+        await firstMail(sent);
         assert.strictEqual(await keyCount(), before, 'no key is created');
 
         assert.strictEqual(sent.length, 1);
@@ -1253,6 +1261,8 @@ test('components: max_severity is the worst open finding; AI explain gets the wo
 
         await notAffected('GHSA-crit');
         assert.deepStrictEqual(await worst(), { shared: 'LOW', other: 'HIGH' });
+        await db.query(`UPDATE vulnerabilities SET severity = 'INFO' WHERE org_id = $1 AND osv_id = 'GHSA-low'`, [orgId]);
+        assert.deepStrictEqual(await worst(), { shared: 'INFO', other: 'HIGH' });
         await notAffected('GHSA-low');
         assert.deepStrictEqual(await worst(), { shared: null, other: 'HIGH' });
     } finally {
