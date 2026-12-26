@@ -14,7 +14,7 @@ Changes to the sbomix CLI, the GitHub Action and the self-hosted API.
   - package-lock.json: your own packages without a version are listed, and linked to their `devDependencies`. Your own packages no longer lower the quality score.
   - An image that is used by tag and by digest is listed as two. An image with a digest now has it in its PURL, so in a diff with an older SBOM it shows up as removed and added once.
 - SPDX: a license that isn't on the SPDX list, such as `UNLICENSED`, gets a `LicenseRef-` id with its text in the document. It was written as if it were an expression, which strict tools reject.
-- CycloneDX: a file signed through `signingKeys` follows the schema, and the signature covers the whole file. The post-quantum signature is only in `aibom.json`.
+- CycloneDX: a file signed through `signingKeys` follows the schema, and the signature covers the whole file. The post-quantum signature is only in `aibom.json`. A key that isn't Ed25519 is an error.
 - The agent trust report checks a package that is listed both as your own and as installed.
 
 ## 2.5.0 (2026-12-25)

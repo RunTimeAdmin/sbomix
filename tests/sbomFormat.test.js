@@ -255,9 +255,9 @@ test('SPDX gets an expression, and the text of any license that is not on its li
     };
     assert.deepEqual(spdxOf(['MIT'], ['MIT OR Apache-2.0'], []), [['MIT', 'MIT OR Apache-2.0', 'NOASSERTION'], []]);
     assert.deepEqual(spdxOf(['MIT OR ISC', '0BSD', '0BSD', 'NOASSERTION'], ['NOASSERTION']), [['(MIT OR ISC) AND 0BSD', 'NOASSERTION'], []]);
-    assert.deepEqual(spdxOf(['SEE LICENSE IN LICENSE.md'], ['UNLICENSED', 'MIT'], ['UNLICENSED'], ['LicenseRef-Own'], ['LLVM-exception']), [
-        ['LicenseRef-SEE-LICENSE-IN-LICENSE.md', 'LicenseRef-UNLICENSED AND MIT', 'LicenseRef-UNLICENSED', 'LicenseRef-Own', 'LicenseRef-LLVM-exception'],
-        ['SEE LICENSE IN LICENSE.md', 'UNLICENSED', 'LicenseRef-Own', 'LLVM-exception'],
+    assert.deepEqual(spdxOf(['SEE LICENSE IN LICENSE.md'], ['UNLICENSED', 'MIT'], ['UNLICENSED'], ['LicenseRef-Own'], ['LLVM-exception'], ['LicenseRef-']), [
+        ['LicenseRef-SEE-LICENSE-IN-LICENSE.md', 'LicenseRef-UNLICENSED AND MIT', 'LicenseRef-UNLICENSED', 'LicenseRef-Own', 'LicenseRef-LLVM-exception', 'LicenseRef-LicenseRef-'],
+        ['SEE LICENSE IN LICENSE.md', 'UNLICENSED', 'LicenseRef-Own', 'LLVM-exception', 'LicenseRef-'],
     ]);
     // Two texts can't share an id.
     assert.equal(new Set(spdxOf(['a b'], ['a-b'], ['a_b'], ['\u8a31\u8afe'], ['\u5951'], ['x'.repeat(5000)])[0]).size, 6);
@@ -295,6 +295,14 @@ test('a signed CycloneDX file is valid, and its signature covers all of it', asy
         assert.ok(!JSON.stringify(sbom).includes(privateKey.split('\n')[1]), 'the private key stays out');
     } finally {
         fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('only an Ed25519 key signs a CycloneDX file', () => {
+    const { signCycloneDX } = require('../src/ai/sign');
+    for (const [type, options] of [['ec', { namedCurve: 'P-256' }], ['ed448'], ['rsa', { modulusLength: 2048 }]]) {
+        const { privateKey } = require('node:crypto').generateKeyPairSync(type, options);
+        assert.throws(() => signCycloneDX({}, privateKey.export({ type: 'pkcs8', format: 'pem' })), /not an Ed25519 key/, type);
     }
 });
 

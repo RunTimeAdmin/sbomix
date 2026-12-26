@@ -38,7 +38,7 @@ function generateSPDX(components, meta = {}) {
     // A license that isn't on the SPDX list has an id of its own, with its text in the document.
     const otherLicenses = uniqueIds(
         deduped.flatMap((comp) => comp.licenses || []).filter((license) => license !== NOASSERTION && !isExpression(license)),
-        (license) => `LicenseRef-${sanitizeSpdxId(license.replace(/^LicenseRef-/, ''))}`);
+        (license) => `LicenseRef-${sanitizeSpdxId(license.replace(/^LicenseRef-(?=.)/, ''))}`);
 
     const packages = deduped.map((comp) => spdxPackage(comp, spdxIds.get(comp.purl), otherLicenses));
     const relationships = buildRelationships(deduped, spdxIds);

@@ -290,6 +290,25 @@ describe('npm lock entries are listed by the tarball they install', () => {
         assert.ok(performance.now() - start < 1500, `${performance.now() - start} ms`);
     });
 
+    test('a login in place of a name does not hide the package that is installed', () => {
+        const pnpm = (key, fields = 'resolution: {integrity: sha512-x}') => parse('pnpm-lock.yaml', `lockfileVersion: '6.0'\n\npackages:\n\n  ${key}:\n    ${fields}\n`, parsePnpmLock);
+        for (const peers of ['(x/y)', '(a.b/c)', '(@acme/x@1.0.0)', '(x@a.b/c)']) assert.deepEqual(pnpm(`/lodash@4.17.0${peers}`), ['pkg:npm/lodash@4.17.0'], peers);
+        for (const key of ['FAKE@h/acme/lib/1a2b3c', 'FAKE@h.example/x(y@1.0.0)']) assert.deepEqual(pnpm(key), ['pkg:npm/unknown@unknown'], key);
+        assert.deepEqual(pnpm('h/acme/lib/1a2b3c', 'name: lib\n    version: 1.0.0'), ['pkg:npm/lib@1.0.0']);
+
+        const yarn = (key, resolved) => parse('yarn.lock', `# yarn lockfile v1\n\n\n"${key}":\n  version "4.17.0"\n  resolved "${resolved}"\n`, parseYarnLock);
+        for (const link of ['https://registry.yarnpkg.com/lodash/-/lodash-4.17.0.tgz', 'https://registry.yarnpkg.com/lodash/x/../-/lodash-4.17.0.tgz']) {
+            for (const key of ['lodash@a.b/c', 'x@npm:lodash@a.b/c', 'FAKE@h.example/x']) assert.ok(yarn(key, link).includes('pkg:npm/lodash@4.17.0'), `${key} ${link}`);
+        }
+        for (const key of ['FAKE@h.example/x', 'x@npm:FAKE@h.example/x']) {
+            for (const link of ['https://registry.yarnpkg.com/lodash/-/lodash-4.17.0.tgz', 'https://h.example/x.tgz']) assert.doesNotMatch(yarn(key, link).join(), /FAKE/, `${key} ${link}`);
+        }
+
+        const pip = (line) => parse('requirements.txt', `${line}\n`, parseRequirementsTxt);
+        for (const rest of [' # joe@a.example/x', ' ; platform_version != "x@a.example/c"', ';platform_version!="@a.b/c"', ' --config-settings="x@a.b/c"']) assert.deepEqual(pip(`requests==2.19.0${rest}`), ['pkg:pypi/requests@2.19.0'], rest);
+        for (const line of ['FAKE@h.example/x', 'FAKE[x]@h.example/x', 'FAKE@h.example/x#egg=lib', 'u:FAKE@h.example/x', 'lib==FAKE@h.example/x']) assert.deepEqual(pip(line), ['pkg:pypi/unknown@unknown'], line);
+    });
+
     test('a login that looks like a package name stays out', () => {
         assert.deepEqual(parse('pnpm-lock.yaml', "lockfileVersion: '6.0'\n\npackages:\n\n  FAKE@h.example/acme/lib/1a2b3c:\n    resolution: {tarball: x}\n", parsePnpmLock), ['pkg:npm/unknown@unknown']);
         assert.deepEqual(parse('yarn.lock', '# yarn lockfile v1\n\n\nFAKE@h.example/lib:\n  version "1.0.0"\n\nlib@./folder.d/x:\n  version "1.0.0"\n', parseYarnLock), ['pkg:npm/unknown@unknown', 'pkg:npm/lib@unknown']);

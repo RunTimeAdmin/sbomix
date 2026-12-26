@@ -260,7 +260,9 @@ function parseYarnV1(raw) {
         const integrity = field('integrity');
         return names.flatMap((pattern, i) => {
             // "alias@npm:name@range" for an alias
-            const [, name, range] = /^(@?[^@]*)@?(?:npm:)?(.*)$/s.exec(pattern.replace(/^@?[^@]+@npm:(?=@?[^@]+@)/, ''));
+            const request = pattern.replace(/^@?[^@]+@npm:(?=@?[^@]+@)/, '');
+            const [, start, range] = /^(@?[^@]*)@?(?:npm:)?(.*)$/s.exec(request);
+            const name = LOGIN.test(request) ? '' : start;   // may be a token: only a name in `resolved` counts
             let pkgs = [{ name, version: UNKNOWN }];
             // Without `resolved`, yarn looks up the name@range again.
             if (isPlain && resolved) pkgs = installed({ name, version, resolved });
@@ -269,7 +271,7 @@ function parseYarnV1(raw) {
             // In "name@https://..." the name is only the folder's: the link has the package's.
             if (pkgs[1] && /^https?:/.test(range)) pkgs = pkgs[0].version === version ? [pkgs[0]] : [pkgs[0], { name, version: UNKNOWN }];
             return pkgs.map((pkg, k) => ({
-                ...(PACKAGE_NAME.test(pkg.name) && !LOGIN.test(pattern) ? pkg : { name: UNKNOWN, version: UNKNOWN }),
+                ...(PACKAGE_NAME.test(pkg.name) ? pkg : { name: UNKNOWN, version: UNKNOWN }),
                 integrity: k ? '' : integrity,
                 requires: i || k ? {} : requires,
                 _names: k ? [] : [pattern],
