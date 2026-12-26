@@ -10,7 +10,7 @@
 
 const fs = require('fs');
 const { parse: parseToml } = require('smol-toml');
-const { createComponent, unreadPart, makePurl, UNKNOWN } = require('../component');
+const { createComponent, unreadPart, makePurl, LOGIN, UNKNOWN } = require('../component');
 
 // ── poetry.lock ───────────────────────────────────────────────────────────────
 
@@ -145,7 +145,7 @@ function requirementLines(text) {
  */
 function parseRequirement(text) {
     const [, name, rest] = /^(\w[\w.-]*)(?:\s*\[[^\]]*\])?(.*)$/s.exec(text) || [];
-    if (!name) return null;
+    if (!name || LOGIN.test(text)) return null;
     if (/^\s*@/.test(rest)) return { name, version: UNKNOWN };
 
     const specs = rest.split(/;|\s-/, 1)[0].replace(/[\s()]/g, '').split(',').filter(Boolean);

@@ -2,7 +2,7 @@
 
 const fs = require('fs');
 const yaml = require('yaml');
-const { createComponent, unreadPart, parseIntegritySRI, UNKNOWN, EXACT } = require('../component');
+const { createComponent, unreadPart, parseIntegritySRI, LOGIN, UNKNOWN, EXACT } = require('../component');
 const { installed, PACKAGE_NAME } = require('./npm');
 
 /**
@@ -211,7 +211,7 @@ function fromV5Key(key) {
  * @returns {Array<{ name: string, version: string }>}
  */
 function fromEntry(key, id, pkg) {
-    const entry   = PACKAGE_NAME.test(id.name) ? id : { name: UNKNOWN, version: UNKNOWN };
+    const entry   = PACKAGE_NAME.test(id.name) && (pkg.name || !LOGIN.test(key)) ? id : { name: UNKNOWN, version: UNKNOWN };
     const tarball = pkg.resolution?.tarball;
     const found   = installed({ ...entry, resolved: tarball });
 
