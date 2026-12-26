@@ -6,6 +6,16 @@ Changes to the sbomix CLI, the GitHub Action and the self-hosted API.
 
 ### Fixed
 
+- A lock file entry that isn't a package name or version, such as part of a link, is listed as `unknown` in more cases. A homepage is only listed when it is a web address.
+- Packages that were missing or couldn't be matched:
+  - Pipfile.lock: packages in the project's own categories, such as `docs`, are listed, with scope `optional`.
+  - pom.xml: a character written as a number, such as `log4j&#45;core`, is read. A version range is `unknown`, so the package counts as not checked. It was listed with the range as its version, and nothing was found for it.
+  - go.mod: a module from codeberg.org, gitea.com, git.sr.ht or golang.org/x that is replaced by a folder is no longer taken for one of your own because the host is the same.
+  - package-lock.json: your own packages without a version are listed, and linked to their `devDependencies`. Your own packages no longer lower the quality score.
+  - An image that is used by tag and by digest is listed as two. An image with a digest now has it in its PURL, so in a diff with an older SBOM it shows up as removed and added once.
+- SPDX: a license that isn't on the SPDX list, such as `UNLICENSED`, gets a `LicenseRef-` id with its text in the document. It was written as if it were an expression, which strict tools reject.
+- CycloneDX: a file signed through `signingKeys` follows the schema, and the signature covers the whole file. The post-quantum signature is only in `aibom.json`. A key that isn't Ed25519 is an error.
+- The agent trust report checks a package that is listed both as your own and as installed.
 - Self-hosted API: your own package can have the name and version of a public one, such as `utils@1.0.0`. The two shared one row per org, so an app with your own package could show the vulnerabilities of the public one from another app. They have separate rows now, starting with the next SBOM of each app. Run `deploy/migrate_012_own_components.sql` right before you start the new version: the API can't store SBOMs without it, and the old version can't store them after it. A VEX statement made for your own package stays with the public one: the file has a query that lists them.
 - Self-hosted API: when several SBOMs of an org came in at once, storing the OSV results of one could fail, and its counts stayed at 0. An upload could fail with a 500 as well.
 

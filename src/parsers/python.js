@@ -10,7 +10,7 @@
 
 const fs = require('fs');
 const { parse: parseToml } = require('smol-toml');
-const { createComponent, unreadPart, makePurl, UNKNOWN } = require('../component');
+const { createComponent, unreadPart, makePurl, LOGIN, UNKNOWN } = require('../component');
 
 // ── poetry.lock ───────────────────────────────────────────────────────────────
 
@@ -59,8 +59,12 @@ function parsePipfileLock(filePath) {
     const data = JSON.parse(raw);
     const components = [];
 
-    for (const [scope, pkgs] of [['required', data.default || {}], ['dev', data.develop || {}]]) {
-        for (const [name, info] of Object.entries(pkgs)) {
+    // A project can have categories of its own, next to "default" and "develop".
+    const scopes = { __proto__: null, default: 'required', develop: 'dev' };
+    for (const [category, pkgs] of Object.entries(data)) {
+        if (category === '_meta') continue;
+        const scope = scopes[category] || 'optional';
+        for (const [name, info] of Object.entries(pkgs || {})) {
             if (name === '_meta') continue;
             if (!info.version && isOwnFolder(info.path || '')) continue;
             const version = /^={2,3}([\w.+!-]+)$/.exec(info.version)?.[1] || UNKNOWN;
@@ -146,7 +150,7 @@ function requirementLines(text) {
 function parseRequirement(text) {
     const [, name, rest] = /^(\w[\w.-]*)(?:\s*\[[^\]]*\])?(.*)$/s.exec(text) || [];
     if (!name) return null;
-    if (/^\s*@/.test(rest)) return { name, version: UNKNOWN };
+    if (/^\s*@/.test(rest)) return LOGIN.test(text) ? null : { name, version: UNKNOWN };
 
     const specs = rest.split(/;|\s-/, 1)[0].replace(/[\s()]/g, '').split(',').filter(Boolean);
     if (!specs.every((spec) => /^(?:[~!<>]=|={1,3}|[<>])[\w.*+!=-]+$/.test(spec))) {

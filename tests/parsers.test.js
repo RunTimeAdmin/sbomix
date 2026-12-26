@@ -13,6 +13,7 @@ const { parseGemfileLock }          = require('../src/parsers/ruby');
 const { parseComposerLock }         = require('../src/parsers/php');
 const { parseSwiftPackageResolved } = require('../src/parsers/swift');
 const { parsePubspecLock }          = require('../src/parsers/dart');
+const { parseRequirementsTxt }      = require('../src/parsers/python');
 const { detect }                    = require('../src/parsers/detect');
 
 const FIXTURES = path.join(__dirname, 'fixtures');
@@ -265,6 +266,55 @@ describe('npm lock entries are listed by the tarball they install', () => {
         assert.deepEqual(all('pnpm-lock.yaml', `lockfileVersion: '9.0'\n\npackages:\n\n  'lib@${git}':\n    resolution: {commit: 1a2b3c, repo: x, type: git}\n    version: 1.4.0\n\nsnapshots:\n\n  'lib@${git}': {}\n`, parsePnpmLock).map(([p]) => p), [lib]);
         const key = '@user+SECRET@127.0.0.1:51369/acme/lib.tgz';
         assert.deepEqual(all('pnpm-lock.yaml', `lockfileVersion: '6.0'\n\npackages:\n\n  /app@1.0.0:\n    resolution: {integrity: sha512-aaaa}\n    dependencies:\n      lib: '${key}'\n\n  '${key}':\n    resolution: {tarball: 'http://${key.slice(1)}'}\n    name: lib\n    version: 1.4.0\n`, parsePnpmLock).map(([p]) => p), [app, lib]);
+    });
+
+    test('a name or version that is part of a link stays out, however it is written', () => {
+        const { createComponent } = require('../src/component');
+        const made = (name, version = '1.0.0', ecosystem = 'npm') => { const c = createComponent({ name, version, ecosystem, localPath: name }); return [c.name, c.version, c.properties?.[0].value]; };
+        for (const link of ['https:/u:FAKE@h.example/x', 'https:\\\\u:FAKE@h.example\\x', 'https:u:FAKE@h.example/x', 'u:FAKE@h.example/x', 'u:FAKE@h.example:o/x', '//FAKE@h.example/x', 'FAKE@h.example/x', 'https%3A%2F%2Fu%3AFAKE%40h.example%2Fx', '?key=FAKE']) {
+            assert.deepEqual(made(link), ['unknown', 'unknown', 'unknown'], link);
+            assert.deepEqual(made(`lib@${link}`)[0], link.startsWith('FAKE') || link.startsWith('?') ? made(`lib@${link}`)[0] : 'lib', `lib@${link}`);
+            assert.doesNotMatch(JSON.stringify(made(`lib@${link}`)), /FAKE@h|key=/, `lib@${link}`);
+            assert.equal(made('lib', link)[1], 'unknown', `version ${link}`);
+        }
+        assert.equal(made('h.example/x?key=FAKE')[0], 'h.example/x');
+        assert.equal(made('h.example/x#key=FAKE')[0], 'h.example/x');
+        for (const version of ['1.0.0?key=FAKE', '1.0.0::__archiveUrl=https%3A%2F%2Fh.example%2Fx%3Fkey%3DFAKE', 'h.example\\FAKE', 'dev-x:FAKE@h.example/x']) assert.equal(made('lib', version)[1], 'unknown', version);
+        for (const name of ['@acme/app', 'packages/c#', 'fixtures/react@17.0.2', 'github.com/apple/swift-nio', 'org.example/lib', '%40scope%2Fname', 'what?', "it's~(1)*!"]) assert.deepEqual(made(name), [name, '1.0.0', name], name);
+        for (const version of ['1.0.0-rc.1+build.5', '[1.0,2.0)', '1!2.0', '>=1.0,<2', '${project.version}', 'dev-feature/login', 'dev-fix/#12']) assert.equal(made('lib', version)[1], version, version);
+        const home = (homepage) => createComponent({ name: 'a', version: '1', ecosystem: 'npm', homepage }).homepage;
+        assert.deepEqual(['https://u:FAKE@h.example/x', 'https:/FAKE@h.example/x', 'FAKE@h.example/x', 'git+ssh://FAKE@h.example/x', 5, null].map(home), ['https://h.example/x', 'https://h.example/x', '', '', '', '']);
+        assert.equal(home('https://h.example/wiki?title=Lib#readme'), 'https://h.example/wiki?title=Lib#readme');
+        const start = performance.now();
+        for (const part of ['a@', '@', '.', '?', '#', 'a@.', 'a.', '%3', ':', '\\']) made(part.repeat(1e6), part.repeat(1e6));
+        assert.ok(performance.now() - start < 1500, `${performance.now() - start} ms`);
+    });
+
+    test('a login in place of a name does not hide the package that is installed', () => {
+        const pnpm = (key, fields = 'resolution: {integrity: sha512-x}') => parse('pnpm-lock.yaml', `lockfileVersion: '6.0'\n\npackages:\n\n  ${key}:\n    ${fields}\n`, parsePnpmLock);
+        for (const peers of ['(x/y)', '(a.b/c)', '(@acme/x@1.0.0)', '(x@a.b/c)']) assert.deepEqual(pnpm(`/lodash@4.17.0${peers}`), ['pkg:npm/lodash@4.17.0'], peers);
+        for (const key of ['FAKE@h/acme/lib/1a2b3c', 'FAKE@h.example/x(y@1.0.0)']) assert.deepEqual(pnpm(key), ['pkg:npm/unknown@unknown'], key);
+        assert.deepEqual(pnpm('h/acme/lib/1a2b3c', 'name: lib\n    version: 1.0.0'), ['pkg:npm/lib@1.0.0']);
+
+        const yarn = (key, resolved) => parse('yarn.lock', `# yarn lockfile v1\n\n\n"${key}":\n  version "4.17.0"\n  resolved "${resolved}"\n`, parseYarnLock);
+        for (const link of ['https://registry.yarnpkg.com/lodash/-/lodash-4.17.0.tgz', 'https://registry.yarnpkg.com/lodash/x/../-/lodash-4.17.0.tgz']) {
+            for (const key of ['lodash@a.b/c', 'x@npm:lodash@a.b/c', 'FAKE@h.example/x']) assert.ok(yarn(key, link).includes('pkg:npm/lodash@4.17.0'), `${key} ${link}`);
+        }
+        for (const link of ['https://m.example/lodash/download/lodash-4.17.0.tgz', 'https://m.example/lodash-4.17.0.tgz?x=1#y']) assert.deepEqual(yarn('lodash@a.b/c', link), ['pkg:npm/lodash@4.17.0'], link);
+        for (const key of ['FAKE@h.example/x', 'x@npm:FAKE@h.example/x']) {
+            for (const link of ['https://registry.yarnpkg.com/lodash/-/lodash-4.17.0.tgz', 'https://h.example/x.tgz', 'https://FAKE-1.0.0.tgz@h.example/x', 'https://FAKE@h.example/lib-1.0.0.tgz', 'https:FAKE']) assert.doesNotMatch(yarn(key, link).join(), /FAKE/, `${key} ${link}`);
+        }
+
+        const pip = (line) => parse('requirements.txt', `${line}\n`, parseRequirementsTxt);
+        for (const rest of [' # joe@a.example/x', ' ; platform_version != "x@a.example/c"', ';platform_version!="@a.b/c"', ' --config-settings="x@a.b/c"']) assert.deepEqual(pip(`requests==2.19.0${rest}`), ['pkg:pypi/requests@2.19.0'], rest);
+        for (const line of ['FAKE@h.example/x', 'FAKE[x]@h.example/x', 'FAKE@h.example/x#egg=lib', 'u:FAKE@h.example/x', 'lib==FAKE@h.example/x']) assert.deepEqual(pip(line), ['pkg:pypi/unknown@unknown'], line);
+    });
+
+    test('a login that looks like a package name stays out', () => {
+        assert.deepEqual(parse('pnpm-lock.yaml', "lockfileVersion: '6.0'\n\npackages:\n\n  FAKE@h.example/acme/lib/1a2b3c:\n    resolution: {tarball: x}\n", parsePnpmLock), ['pkg:npm/unknown@unknown']);
+        assert.deepEqual(parse('yarn.lock', '# yarn lockfile v1\n\n\nFAKE@h.example/lib:\n  version "1.0.0"\n\nlib@./folder.d/x:\n  version "1.0.0"\n', parseYarnLock), ['pkg:npm/unknown@unknown', 'pkg:npm/lib@unknown']);
+        assert.deepEqual(parse('requirements.txt', '-e git@h.example:acme/lib.git\nFAKE@h.example/lib\nlib @ https://h.example/lib.tgz\n', parseRequirementsTxt), ['pkg:pypi/lib@unknown', 'pkg:pypi/unknown@unknown']);
+        assert.deepEqual(parse('Package.resolved', JSON.stringify({ pins: [{ identity: 'lib', location: 'u:FAKE@h.example/x', state: { version: '1.0.0' } }] }), parseSwiftPackageResolved), ['pkg:swift/lib@1.0.0']);
     });
 
     test('a pnpm entry can\'t hide its package behind another name', () => {

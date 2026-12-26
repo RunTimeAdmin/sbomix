@@ -16,7 +16,7 @@
 const fs = require('fs');
 const { posix } = require('path');
 const yaml = require('yaml');
-const { createComponent, makePurl, UNKNOWN, EXACT } = require('../component');
+const { createComponent, makePurl, LOGIN, UNKNOWN, EXACT } = require('../component');
 
 // ── package-lock.json ─────────────────────────────────────────────────────────
 
@@ -64,7 +64,7 @@ function parseV3(data) {
             version: isOdd ? UNKNOWN : pkg.version,
             resolved: pkg.resolved,
         });
-        if (!version && !isInstalled) continue;
+        if (!version && !isInstalled && !isOwn) continue;
 
         if (byPath.has(path)) continue; // dedupe hoisted copies
         const scope = pkg.dev ? 'dev' : (pkg.optional ? 'optional' : 'required');
@@ -82,7 +82,8 @@ function parseV3(data) {
             localPath: isOwn ? path : undefined,
         });
         byPath.set(path, comp);
-        const requires = { ...(pkg.dependencies || {}), ...(pkg.optionalDependencies || {}) };
+        // npm installs the devDependencies of the project's own packages only.
+        const requires = { ...pkg.dependencies, ...pkg.optionalDependencies, ...(isOwn && pkg.devDependencies) };
         Object.assign(folderAt(`${path}/`), { comp, requires });
         install(path, comp);
     }
@@ -227,6 +228,12 @@ const YARN_ENTRY = new RegExp(`^${YARN_WORD}(?:, ${YARN_WORD})*:`
     + `(?:\n {2}(?:name|version|resolved|integrity|uid|registry) ${YARN_WORD})+`
     + `(?:\n {2}(?:dependencies|optionalDependencies):(?:\n {4}${YARN_WORD} ${YARN_WORD})+)*$`, 'u');
 
+// ".../name-1.2.3.tgz", also from a mirror with links of its own
+function isTarballOf(name, link) {
+    const file = URL.parse(link)?.pathname.split('/').pop() ?? '';
+    return file.startsWith(`${name}-`) && /^\d+\.\d+\.\d+.*\.tgz$/.test(file.slice(name.length + 1));
+}
+
 function parseYarnV1(raw) {
     // An entry goes on until the next line that starts with something other than a space
     // or a comment. Empty lines and comments after it are not part of it, but a line of
@@ -259,7 +266,10 @@ function parseYarnV1(raw) {
         const integrity = field('integrity');
         return names.flatMap((pattern, i) => {
             // "alias@npm:name@range" for an alias
-            const [, name, range] = /^(@?[^@]*)@?(?:npm:)?(.*)$/s.exec(pattern.replace(/^@?[^@]+@npm:(?=@?[^@]+@)/, ''));
+            const request = pattern.replace(/^@?[^@]+@npm:(?=@?[^@]+@)/, '');
+            const [, start, range] = /^(@?[^@]*)@?(?:npm:)?(.*)$/s.exec(request);
+            // "token@host.example/x" looks like name@range: only a name that `resolved` has counts.
+            const name = LOGIN.test(request) && !isTarballOf(start, resolved) ? '' : start;
             let pkgs = [{ name, version: UNKNOWN }];
             // Without `resolved`, yarn looks up the name@range again.
             if (isPlain && resolved) pkgs = installed({ name, version, resolved });
