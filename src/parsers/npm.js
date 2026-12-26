@@ -228,6 +228,12 @@ const YARN_ENTRY = new RegExp(`^${YARN_WORD}(?:, ${YARN_WORD})*:`
     + `(?:\n {2}(?:name|version|resolved|integrity|uid|registry) ${YARN_WORD})+`
     + `(?:\n {2}(?:dependencies|optionalDependencies):(?:\n {4}${YARN_WORD} ${YARN_WORD})+)*$`, 'u');
 
+// ".../name-1.2.3.tgz", also from a mirror with links of its own
+function isTarballOf(name, link) {
+    const file = URL.parse(link)?.pathname.split('/').pop() ?? '';
+    return file.startsWith(`${name}-`) && /^\d+\.\d+\.\d+.*\.tgz$/.test(file.slice(name.length + 1));
+}
+
 function parseYarnV1(raw) {
     // An entry goes on until the next line that starts with something other than a space
     // or a comment. Empty lines and comments after it are not part of it, but a line of
@@ -262,7 +268,8 @@ function parseYarnV1(raw) {
             // "alias@npm:name@range" for an alias
             const request = pattern.replace(/^@?[^@]+@npm:(?=@?[^@]+@)/, '');
             const [, start, range] = /^(@?[^@]*)@?(?:npm:)?(.*)$/s.exec(request);
-            const name = LOGIN.test(request) ? '' : start;   // may be a token: only a name in `resolved` counts
+            // "token@host.example/x" looks like name@range: only a name that `resolved` has counts.
+            const name = LOGIN.test(request) && !isTarballOf(start, resolved) ? '' : start;
             let pkgs = [{ name, version: UNKNOWN }];
             // Without `resolved`, yarn looks up the name@range again.
             if (isPlain && resolved) pkgs = installed({ name, version, resolved });
