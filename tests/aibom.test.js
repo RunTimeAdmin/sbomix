@@ -201,8 +201,8 @@ test('attachToCycloneDX adds signature and lineage properties', () => {
         aiComponents, threats, meta: { name: 'app', version: '1.0' },
         keys: { classicalPrivateKey: keys.privateKey, classicalPublicKey: keys.publicKey },
     });
-    const cdx = { bomFormat: 'CycloneDX', components: [] };
-    attachToCycloneDX(cdx, doc);
+    const cdx = { bomFormat: 'CycloneDX', components: [], metadata: { component: undefined } };
+    attachToCycloneDX(cdx, doc, { classicalPrivateKey: keys.privateKey });
     assert.strictEqual(cdx.signature.algorithm, 'Ed25519');
     assert.ok(cdx.properties.some(p => p.name === 'sbomix:aibom:lineageHead'));
 });

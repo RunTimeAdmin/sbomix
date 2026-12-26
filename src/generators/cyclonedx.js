@@ -10,10 +10,8 @@
  */
 
 const crypto = require('crypto');
-const { UNKNOWN, hexHashes } = require('../component');
-
-// The ids that CycloneDX 1.6 allows, by lower case name
-const LICENSE_IDS = new Map(require('./spdxLicenseIds.json').map((id) => [id.toLowerCase(), id]));
+const { UNKNOWN, isLocal, hexHashes } = require('../component');
+const { LICENSE_IDS, isExpression } = require('./licenses');
 
 // Default to 1.6 for downstream ingestion safety — 1.6 already carries the full
 // ML-BOM (modelCard) capability. 1.7 is an explicit opt-in via meta.specVersion.
@@ -76,7 +74,7 @@ function buildCompositions(components, meta) {
 
     const compositions = [];
     if (libRefs.length) {
-        const isIncomplete = meta.incomplete || libs.some((c) => c.version === UNKNOWN);
+        const isIncomplete = meta.incomplete || libs.some((c) => c.version === UNKNOWN && !isLocal(c));
         compositions.push({ aggregate: isIncomplete ? 'incomplete' : 'complete', assemblies: libRefs });
     }
     if (aiRefs.length) {
@@ -164,9 +162,7 @@ function buildLicenses(licenses = []) {
     return texts.map((text) => {
         const id = LICENSE_IDS.get(text.toLowerCase());
         if (id) return { license: { id } };
-        const isExpression = text.replace(/[()]/g, ' ').split(/\s(?:AND|OR|WITH)\s/)
-            .every((part) => LICENSE_IDS.has(part.trim().toLowerCase().replace(/\+$/, '')));
-        return isExpression && texts.length === 1 ? { expression: text } : { license: { name: text } };
+        return texts.length === 1 && isExpression(text) ? { expression: text } : { license: { name: text } };
     });
 }
 

@@ -72,8 +72,11 @@ function buildAgentTrustReport(pipelineResult, meta = {}) {
     const { cyclonedx, aiBom, components, stats } = pipelineResult;
     const agentic = aiBom?.agentic || { mcpServers: [], prompts: [], boundaries: {} };
 
-    // Stored components have no properties, the SBOM does.
-    const own = new Set([...components, ...(cyclonedx?.components || [])].filter(isLocal).map((c) => c.purl));
+    // Stored components have no properties, the SBOM does. It can list a package twice: once as
+    // the project's own, and once as installed.
+    const listed = cyclonedx?.components || components;
+    const own = new Set(listed.filter(isLocal).map((c) => c.purl));
+    for (const c of listed) if (!isLocal(c)) own.delete(c.purl);
     const installed = components.filter((c) => !own.has(c.purl));
     const signing = scanSigningSurface(installed, cyclonedx);
     const envKeys = meta.scanDir ? scanEnvForSigningKeyNames(meta.scanDir) : [];

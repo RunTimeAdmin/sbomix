@@ -240,6 +240,94 @@ test('licenses are written as an id, an expression or a name', () => {
     assert.equal(licensesOf(5), undefined);
 });
 
+test('SPDX gets an expression, and the text of any license that is not on its list', () => {
+    const spdxOf = (...lists) => {
+        const sbom = generate(lists.map((licenses, i) => npm(`p${i}`, { licenses })));
+        assertValid(sbom);
+        const { packages, hasExtractedLicensingInfos: others = [] } = sbom.spdx;
+        const known = others.map((o) => o.licenseId);
+        assertUnique(known);
+        for (const { licenseDeclared, licenseConcluded } of packages) {
+            assert.equal(licenseConcluded, licenseDeclared);
+            assert.deepEqual((licenseDeclared.match(/LicenseRef-[\w.-]+/g) || []).filter((id) => !known.includes(id)), []);
+        }
+        return [packages.map((p) => p.licenseDeclared), others.map((o) => o.extractedText)];
+    };
+    assert.deepEqual(spdxOf(['MIT'], ['MIT OR Apache-2.0'], []), [['MIT', 'MIT OR Apache-2.0', 'NOASSERTION'], []]);
+    assert.deepEqual(spdxOf(['MIT OR ISC', '0BSD', '0BSD', 'NOASSERTION'], ['NOASSERTION']), [['(MIT OR ISC) AND 0BSD', 'NOASSERTION'], []]);
+    assert.deepEqual(spdxOf(['SEE LICENSE IN LICENSE.md'], ['UNLICENSED', 'MIT'], ['UNLICENSED'], ['LicenseRef-Own'], ['LLVM-exception']), [
+        ['LicenseRef-SEE-LICENSE-IN-LICENSE.md', 'LicenseRef-UNLICENSED AND MIT', 'LicenseRef-UNLICENSED', 'LicenseRef-Own', 'LicenseRef-LLVM-exception'],
+        ['SEE LICENSE IN LICENSE.md', 'UNLICENSED', 'LicenseRef-Own', 'LLVM-exception'],
+    ]);
+    // Two texts can't share an id.
+    assert.equal(new Set(spdxOf(['a b'], ['a-b'], ['a_b'], ['\u8a31\u8afe'], ['\u5951'], ['x'.repeat(5000)])[0]).size, 6);
+});
+
+test('only what SPDX can read is an expression', () => {
+    const { isExpression } = require('../src/generators/licenses');
+    for (const text of ['MIT', 'mit', 'GPL-2.0+', 'Apache-2.0+', '(MIT)', '((MIT OR ISC) AND 0BSD)', 'GPL-2.0-only WITH Classpath-exception-2.0 OR MIT']) assert.ok(isExpression(text), text);
+    for (const text of ['', ' ', '()', 'MIT OR', 'OR MIT', 'MIT ISC', 'MIT or ISC', 'MIT) OR (ISC', '(MIT', 'MIT)', 'MIT (ISC)', '(MIT) ISC', 'MIT WITH ISC', 'MIT WITH (LLVM-exception)', '(MIT) WITH LLVM-exception',
+        'MIT WITH LLVM-exception WITH LLVM-exception', 'LLVM-exception', 'MIT/ISC', 'MIT OR UNLICENSED', '('.repeat(1e5)]) assert.ok(!isExpression(text), text.slice(0, 40));
+});
+
+test('a signed CycloneDX file is valid, and its signature covers all of it', async () => {
+    const { publicKey, privateKey } = require('../src/ai/sign').generateClassicalKeyPair();
+    const { canonicalize } = require('../src/ai/canonical');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sbomix-signed-'));
+    try {
+        fs.writeFileSync(path.join(dir, 'package-lock.json'), JSON.stringify({ lockfileVersion: 3, packages: { 'node_modules/openai': { version: '4.0.0' } } }));
+        fs.writeFileSync(path.join(dir, 'app.py'), "import openai\nclient.chat.completions.create(model='gpt-4o')\n");
+        const sbom = await generateFromDirectory(dir, { vulns: false, licenses: false, docker: false, aibomEnrich: false, signingKeys: { classicalPrivateKey: privateKey, classicalPublicKey: publicKey } });
+        assertValid(sbom);
+
+        // As a JSF tool checks it: with the key in the file, over the file without `value`.
+        const isSigned = (doc) => {
+            const { signature: { value, ...signature }, ...rest } = doc;
+            const key = require('node:crypto').createPublicKey({ key: signature.publicKey, format: 'jwk' });
+            return require('node:crypto').verify(null, Buffer.from(canonicalize({ ...rest, signature })), key, Buffer.from(value, 'base64url'));
+        };
+        const file = JSON.parse(JSON.stringify(sbom.cyclonedx));
+        assert.equal(isSigned(file), true);
+        assert.match(file.signature.value, /^[\w-]{86}$/);
+        assert.equal(require('node:crypto').createPublicKey({ key: file.signature.publicKey, format: 'jwk' }).export({ type: 'spki', format: 'pem' }), publicKey);
+        file.components[0].version = '4.0.1';
+        assert.equal(isSigned(file), false);
+        assert.ok(!JSON.stringify(sbom).includes(privateKey.split('\n')[1]), 'the private key stays out');
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('one image by tag and by digest is listed as two', async (t) => {
+    t.mock.method(globalThis, 'fetch', async () => ({ ok: false, status: 404 }));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sbomix-digest-'));
+    const digest = (n) => `sha256:${String(n).repeat(64)}`;
+    try {
+        fs.writeFileSync(path.join(dir, 'package-lock.json'), JSON.stringify({ lockfileVersion: 3, packages: { 'node_modules/a': { version: '1.0.0' } } }));
+        fs.writeFileSync(path.join(dir, 'Dockerfile'), `FROM node:18\nFROM node:18@${digest(1)}\nFROM node:18@${digest(2)}\nFROM node@${digest(2)}\nFROM node:18\n`);
+        const sbom = await generateFromDirectory(dir, { vulns: false, licenses: false, aibom: false });
+        assertValid(sbom);
+        assert.deepEqual(sbom.cyclonedx.components.filter((c) => c.type === 'container').map((c) => [c.purl, c.version, c.hashes?.[0].content]), [
+            ['pkg:docker/library/node@18', '18', undefined],
+            [`pkg:docker/library/node@${digest(1)}`, '18', '1'.repeat(64)],
+            [`pkg:docker/library/node@${digest(2)}`, '18', '2'.repeat(64)],
+        ]);
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test("the project's own packages without a version don't make the list incomplete", () => {
+    const own = npm('app', { version: undefined, localPath: 'packages/app' });
+    const aggregate = (...comps) => {
+        const sbom = generate(comps);
+        assertValid(sbom);
+        return sbom.cyclonedx.compositions[0].aggregate;
+    };
+    assert.equal(aggregate(npm('a'), own), 'complete');
+    assert.equal(aggregate(npm('a'), own, npm('b', { version: undefined })), 'incomplete');
+});
+
 test('the license ids are the ones in the CycloneDX schema', () => {
     assert.deepEqual(require('../src/generators/spdxLicenseIds.json'), schema('spdx').enum);
 });
