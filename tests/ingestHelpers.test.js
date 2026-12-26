@@ -6,7 +6,7 @@
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { dedupeComponents, buildVulnRows, deriveAiSummary, trimAibom } = require('../src/api/services/ingestService');
+const { dedupeComponents, buildVulnRows, deriveAiSummary, trimAibom, isOldForm } = require('../src/api/services/ingestService');
 
 describe('dedupeComponents', () => {
     test('keeps one component per purl, first wins', () => {
@@ -99,11 +99,24 @@ describe('deriveAiSummary', () => {
 
 test('trimAibom takes any list of servers, and keeps the rest of the document', () => {
     const doc = (mcpServers) => ({ components: [1], agentic: { prompts: [2], mcpServers } });
-    const trimmed = (servers) => trimAibom(doc(servers)).agentic.mcpServers;
+    const stored = (aibom) => JSON.parse(JSON.stringify(trimAibom(aibom)));
+    const trimmed = (servers) => stored(doc(servers)).agentic.mcpServers;
     const server = { name: 'db', command: 'npx', transport: 'stdio', url: null };
-    assert.deepEqual(trimAibom(doc([{ ...server, args: ['FAKE'] }])), doc([server]));
+    assert.deepEqual(stored(doc([{ ...server, args: ['FAKE'], more: 'FAKE' }])), doc([server]));
+    assert.deepEqual(trimmed([[1, 1, 1]]), [{ command: null, transport: 'stdio', url: null }]);
+    assert.deepEqual(trimAibom({ components: [null, { aiMetadata: { command: '/bin/npx -y x --key FAKE' } }] }), { components: [null, { aiMetadata: { command: 'npx' } }] });
     assert.deepEqual(trimmed([null, 1, 'x', { ...server, transport: { toString: 1 }, url: { toString: 1 }, command: 5 }]), [{ ...server, transport: 'http/sse', command: null }]);
     assert.equal(trimmed(Array(5000).fill({})).length, 1000);
     for (const odd of [null, undefined]) assert.equal(trimAibom(odd), null);
     for (const odd of [{}, { agentic: null }, { agentic: { mcpServers: 5 } }]) assert.deepEqual(trimAibom(odd), odd);
+});
+
+test('isOldForm finds names and versions that an older CLI took from settings', () => {
+    const model = (name, type = 'machine-learning-model') => ({ cyclonedx: { components: [{ type, name }] } });
+    const mcp = (version, args, name = 'db') => ({ cyclonedx: { components: [{ type: 'application', name: `mcp:${name}`, version }] }, aibom: { agentic: { mcpServers: [{ name, args }] } } });
+    for (const old of [model('https://user:x@h.example.com/m'), model('https://h.example.com/m?t=x', 'data'), model('OPENAI_KEY=x'), model('gpt-4o OPENAI_KEY=x'), mcp('10.0.0.1/x?password=x', []),
+        mcp('123', ['a', '--password', 'Admin@123']), mcp('123', ['a', '--token=x@123']), mcp('unpinned', [], 'https://h.example.com/x/sse')]) assert.equal(isOldForm(old), true, JSON.stringify(old));
+    for (const fine of [model('org/model'), model('gpt-4o'), model('https://huggingface.co/org/model'), model('./out//ckpt@1'), model('prompt:a=b.md', 'data'), model('https://h.example.com/m?t=x', 'library'),
+        mcp('1.2.3', ['-y', '@a/b@1.2.3']), mcp('unpinned', undefined), mcp('1.0.0rc1', [null, { toString: 1 }]), mcp('unpinned', [], 'https://h.example.com'), mcp('unpinned', [], 'https://h.example.com (0a1b2c3d)'),
+        {}, { cyclonedx: { components: [null, {}] }, aibom: { agentic: { mcpServers: [null, 5, []] } } }]) assert.equal(isOldForm(fine), false, JSON.stringify(fine));
 });

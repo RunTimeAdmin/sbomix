@@ -126,18 +126,31 @@ function isFileInsideRoot(root, p) {
 const PACKAGE_ARG    = /^(?:--package=|-p=|--from=)?(?:@[\w.-]+\/)?[\w.[\],-]+@(\d[\w.+-]*)$/;
 const PACKAGE_RUNNER = /^(?:npx|uvx|pipx|bunx|npm|pnpm|yarn|bun|uv)(?:\.cmd|\.exe)?$/i;
 const SUBCOMMAND     = /^(?:exec|dlx|x|tool|run)$/;
-const BEFORE_PACKAGE = /^(?:-y|--yes|-q|--quiet|-p|--package|--from|--bun|--|--[\w-]+=.*)$/;
+const FLAG           = /^(?:-y|--yes|-q|--quiet|-yq|-s|--silent|-p|--package|--from|--bun|--|--prefer-(?:off|on)line|--offline|--no-install|--no-cache|--refresh|--isolated|--[\w-]+=.*)$/;
+const WITH_VALUE     = /^(?:--python|--with|--registry|--index|--index-url|--default-index|--cache|--cache-dir)$/;
 
-// The package is the first argument after the runner that isn't an option.
-// After any other option it can be that option's value.
+// The package is the first argument after the runner that isn't an option or its value.
+// After an unknown option it can be that option's value, so there is no version.
 function packageVersion(command, args) {
-    const line = [path.basename(command || ''), ...args].flatMap((a) => a.split(/\s+/));   // bash -c "npx pkg@1.2.3"
-    const runner = line.findIndex((a) => PACKAGE_RUNNER.test(a));
+    const line = [command || '', ...args].flatMap((a) => a.split(/\s+/));   // bash -c "npx pkg@1.2.3"
+    const runner = line.findIndex((a) => PACKAGE_RUNNER.test(a.split(/[\\/]/).pop()));
     if (runner < 0) return null;
     const rest = line.slice(runner + 1).filter((a) => !SUBCOMMAND.test(a));
-    const i = rest.findIndex((a) => !a.startsWith('-') || /^(?:--package|-p|--from)=/.test(a));
-    if (i > 0 && rest[i - 1].startsWith('-') && !BEFORE_PACKAGE.test(rest[i - 1])) return null;
-    return PACKAGE_ARG.exec(rest[i])?.[1] || null;
+    for (let i = 0; i < rest.length; i++) {
+        if (!rest[i].startsWith('-') || /^(?:--package|-p|--from)=/.test(rest[i])) return PACKAGE_ARG.exec(rest[i])?.[1] || null;
+        if (WITH_VALUE.test(rest[i])) i++;
+        else if (!FLAG.test(rest[i]) && !rest[i + 1]?.startsWith('-')) return null;
+    }
+    return null;
+}
+
+const LOGIN_OPTION = /^--?[\w-]*(?:pass|pwd|token|secret|key|auth|cred)/i;
+
+// True when an argument names a package with its version: pkg@1.2.3, pkg==1.2.3 or git+https://host/pkg@1.2.3
+function isPinned(args) {
+    const words = args.flatMap((a) => a.split(/\s+/));
+    return words.some((word, i) => (PACKAGE_ARG.test(word) || /==\d|^(?:--from=)?git\+.*@\d/.test(word))
+        && !LOGIN_OPTION.test(word) && !LOGIN_OPTION.test(words[i - 1] ?? ''));
 }
 
 // "https://host/path" -> "https://host"
@@ -146,21 +159,31 @@ function hostAddress(value) {
     return link && /^(https?|wss?):$/.test(link.protocol) ? `${link.protocol}//${link.host}` : null;
 }
 
+// A server named by its URL is listed by the host. The hash keeps two on one host apart.
+function serverName(name) {
+    const host = hostAddress(name);
+    return host && host !== name ? `${host} (${crypto.createHash('sha256').update(name).digest('hex').slice(0, 8)})` : name;
+}
+
+// "/usr/bin/npx" -> "npx"
+function programName(value) {
+    const command = text(value) || '';
+    const program = (/\.(exe|cmd|bat)$/i.test(command) ? command : command.trim().split(/\s/)[0]).split(/[\\/]/).pop();
+    return /^(?:[\w.+-]+|\(remote\))$/.test(program) ? program : null;
+}
+
 /**
  * What a report says about an MCP server: the program without its path, and the host.
  * The rest of the command line and the address are settings, and stay out.
  */
 function reportable(server) {
-    const rest = { ...server };
-    delete rest.args;
-    const command = text(rest.command) || '';
-    const program = (/\.(exe|cmd|bat)$/i.test(command) ? command : command.trim().split(/\s/)[0]).split(/[\\/]/).pop();
+    const { name, version, requiresAuth, authVars, authority, sourceFile } = server;
     return {
-        ...rest,
-        name:      hostAddress(rest.name) ?? rest.name,
-        url:       hostAddress(rest.url),
-        command:   /^(?:[\w.+-]+|\(remote\))$/.test(program) ? program : null,
-        transport: /^[\w/-]{1,30}$/.test(text(rest.transport) ?? '') ? rest.transport : (rest.url ? 'http/sse' : 'stdio'),
+        name:      serverName(name),
+        command:   programName(server.command),
+        transport: /^[\w/-]{1,30}$/.test(text(server.transport) ?? '') ? server.transport : (server.url ? 'http/sse' : 'stdio'),
+        url:       hostAddress(server.url),
+        version, requiresAuth, authVars, authority, sourceFile,
     };
 }
 
@@ -191,7 +214,7 @@ function parseMCPConfig(filePath) {
         const argStr   = args.join(' ');
         const isShell  = command && SHELL_COMMANDS.has(path.basename(String(command)).toLowerCase());
         const runner   = command && UNPINNED_RUNNERS.has(path.basename(String(command)).toLowerCase());
-        const unpinned = runner && !args.some(a => /@[\d]/.test(a) || /==[\d]/.test(a));
+        const unpinned = runner && !isPinned(args);
         const danger   = DANGER_FLAGS.test(argStr);
         const fsRoots  = args.filter(a => BROAD_FS_ROOTS.has(String(a).toLowerCase()));
         const isFilesystem = /filesystem|@modelcontextprotocol\/server-filesystem|fs-server/i.test(name + ' ' + argStr);
@@ -277,4 +300,4 @@ function processPromptFile(fp, includeSnippet) {
     }
 }
 
-module.exports = { detectAgenticContext, parseMCPConfig, reportable, sha256File };
+module.exports = { detectAgenticContext, parseMCPConfig, reportable, serverName, programName, LOGIN_OPTION, sha256File };

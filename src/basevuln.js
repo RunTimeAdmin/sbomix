@@ -40,7 +40,7 @@ const PURL_TO_OSV = {
  * Fetch CVEs for a base image using its SBOM attestation.
  *
  * @param {{ name: string, tag: string|null, digest: string|null }} img
- * @returns {Promise<object[]|null>}  vuln objects (same shape as osv.js) or null
+ * @returns {Promise<{ vulns: object[], incomplete: boolean }|null>}  vuln objects have the same shape as in osv.js
  */
 async function fetchBaseImageVulns(img) {
     try {
@@ -214,13 +214,13 @@ function osvEcosystemFromPurl(purl) {
 // ── OSV query (same vuln object shape as src/osv.js) ─────────────────────────
 
 async function queryOSV(packages) {
-    const { ids } = await queryIds(packages.map((p) => ({
+    const { ids, incomplete } = await queryIds(packages.map((p) => ({
         version: p.version,
         package: { name: p.name, ecosystem: p.ecosystem },
     })), T);
     const unique  = [...new Set(ids.flat())];
     const details = await fetchDetails(unique, T);
-    return unique.map((id) => toVuln(id, details.get(id)));
+    return { vulns: unique.map((id) => toVuln(id, details.get(id))), incomplete: incomplete || details.size < unique.length };
 }
 
 // ── Image name parsing ────────────────────────────────────────────────────────

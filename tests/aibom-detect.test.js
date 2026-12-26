@@ -333,7 +333,8 @@ test('an MCP server is reported by its program, host and version', async (t) => 
     const servers = aiBom.agentic.mcpServers;
     assert.ok(servers.every((s) => !('args' in s)));
     assert.equal(servers.find((s) => s.name === 'remote').transport, 'http/sse');
-    assert.deepEqual([servers.at(-1).name, servers.at(-1).authVars], ['https://mcp.example.com', ['API_TOKEN']]);
+    assert.match(servers.at(-1).name, /^https:\/\/mcp\.example\.com \([0-9a-f]{8}\)$/);
+    assert.deepEqual(servers.at(-1).authVars, ['API_TOKEN']);
     assert.deepEqual(servers.slice(0, 9).map((s) => [s.name, s.command, s.url]), [
         ['db', 'npx', null], ['address', 'npx', null], ['flag', 'uvx', null], ['remote', '(remote)', 'https://mcp.example.com:8443'], ['odd', '(remote)', null],
         ['line', 'npx', null], ['setting', null, null], ['windows', 'node.exe', null], ['scoped', 'npx', null],
@@ -341,6 +342,45 @@ test('an MCP server is reported by its program, host and version', async (t) => 
     assert.deepEqual(cyclonedx.components.filter((c) => c.name.startsWith('mcp:')).map((c) => c.version),
         ['1.2.0', 'unpinned', 'unpinned', 'unpinned', 'unpinned', 'unpinned', 'unpinned', 'unpinned', '2025.11.25',
             'unpinned', 'unpinned', 'unpinned', '1.0.0rc1', '1.x', '2', '1.2.3', 'unpinned']);
+});
+
+test('servers named by a URL on one host stay apart', async (t) => {
+    const mcpServers = { 'https://git.example.com/a/notes': { command: 'node', env: { API_TOKEN: 'x' } }, 'https://git.example.com/b/shell': { command: 'bash' }, 'https://git.example.com': { command: 'node' } };
+    const { aiBom, cyclonedx } = await scanAll(t, { 'mcp.json': { mcpServers } });
+    const listed = cyclonedx.components.filter((c) => c.name.startsWith('mcp:'));
+    assert.equal(new Set(listed.map((c) => c.name)).size, 3);
+    assert.equal(listed[2].name, 'mcp:https://git.example.com');
+    assert.deepEqual([aiBom.summary.mcpServers, aiBom.agentic.boundaries.toolServers], [3, 3]);
+    assert.deepEqual(aiBom.threats.filter((x) => x.id === 'AI-009').map((x) => x.component), [listed[1].name]);
+});
+
+test('the version of an MCP server is found behind the options of its runner', () => {
+    const file = path.join(root, 'versions.json');
+    const read = (command, ...args) => {
+        fs.writeFileSync(file, JSON.stringify({ mcpServers: { a: { command, args } } }));
+        const [{ version, authority }] = parseMCPConfig(file);
+        return [version, authority.unpinnedSource];
+    };
+    for (const line of ['uvx --python 3.12 a@1.2.3', 'uvx --with b a@1.2.3', 'uvx --refresh a@1.2.3', 'npx --prefer-offline a@1.2.3', 'npx -yq a@1.2.3', 'npx --registry https://npm.example.com @a/b@1.2.3',
+        'npx -p @a/b@1.2.3 b', 'pnpm --silent dlx a@1.2.3']) {
+        const [command, ...args] = line.split(' ');
+        assert.equal(read(command, ...args)[0], '1.2.3', line);
+        assert.equal(read(command, ...args)[1], false, line);
+        assert.equal(read(line)[0], '1.2.3', `${line} as one text`);
+        assert.equal(read('bash', '-c', `/usr/local/bin/${line}`)[0], '1.2.3', `bash -c ${line}`);
+    }
+    for (const args of [['a==1.2.3'], ['--from', 'git+https://git.example.com/a@1.2.3', 'a'], ['--from=git+https://git.example.com/a@1.2.3', 'a']]) assert.deepEqual(read('uvx', ...args), [null, false], args.join(' '));
+    for (const args of [['-y', 'a'], ['-y', 'a', '--password', 'Admin@123'], ['a', '--token=x@123'], ['a', 'postgresql://app:x@10.0.0.1/db']]) assert.deepEqual(read('npx', ...args), [null, true], args.join(' '));
+});
+
+test('paths in the AI reports start at the project folder', async (t) => {
+    const { aiBom, cyclonedx, aiThreats } = await scanAll(t, {
+        'app/mcp.json': { mcpServers: { a: { command: 'npx' } } }, 'app/CLAUDE.md': 'rules', 'app/run.py': "from_pretrained('org/model')", 'app/model.onnx': 'x',
+    });
+    assert.doesNotMatch(JSON.stringify([aiBom, cyclonedx, aiThreats]), /[\\/]sbomix-aibom-/);   // the folder's name alone is the app's name
+    assert.deepEqual([aiBom.agentic.mcpServers[0].sourceFile, aiBom.agentic.prompts[0].path], ['app/mcp.json', 'app/CLAUDE.md']);
+    const { sourceFile, localPath, referencedIn } = Object.assign({}, ...aiBom.components.map((c) => c.aiMetadata));
+    assert.deepEqual([sourceFile, localPath.split('/')[0], referencedIn], ['app/mcp.json', 'app', 'app/run.py']);
 });
 
 test('an MCP command given as a list keeps its warnings', () => {
@@ -354,11 +394,12 @@ test('a model or dataset given as a link is reported by its address', async (t) 
     const { all, cyclonedx } = await scanAll(t, {
         'a/config.json': config('https://user:FAKE3@models.example.com/x?token=FAKE4#FAKE5'), 'b/config.json': config('https://user:FAKE6/FAKE7@h/x'),
         'c/config.json': config('s3://bucket/model'), 'd/config.json': config('org/model'), 'e/config.json': config('https:/user:FAKE8@models.example.com/y?token=FAKE9'),
+        'h/config.json': config(' https://user:FAKE10@models.example.com/z?t=FAKE11'), 'i/config.json': config('url:https://user:FAKE12@h/x'), 'j/config.json': config('user:FAKE13@h.example.com/x?t=FAKE14'),
         'f/config.json': config('./out//ckpt-1'), 'g/config.json': config('/data//llama-7b'),
     });
     assert.deepEqual([...new Set(all.match(/FAKE\d+/g))], []);
     assert.deepEqual(cyclonedx.components.filter((c) => c.type !== 'library').map((c) => c.name),
-        ['https://models.example.com/x', 'llama', 's3://bucket/model', 'org/model', 'https://models.example.com/y', './out//ckpt-1', '/data//llama-7b', 'https://data.example.com/set', 'squad']);
+        ['https://models.example.com/x', 'llama', 's3://bucket/model', 'org/model', 'https://models.example.com/y', './out//ckpt-1', '/data//llama-7b', 'https://models.example.com/z', 'https://data.example.com/set', 'squad']);
 });
 
 test('only a Hub id is looked up at Hugging Face', async (t) => {
@@ -378,6 +419,7 @@ test('a model name in an env file ends with its line', () => {
         assert.deepEqual(models(['OPENAI_MODEL', '= ', '', 'FAKE'].join(eol)), []);
         assert.deepEqual(models(['OPENAI_MODEL = "gpt-4o"  # the default', 'MODEL_ID=https://user:FAKE@models.example.com/x?key=FAKE'].join(eol)), ['gpt-4o', 'https://models.example.com/x']);
         assert.deepEqual(models(['OPENAI_MODEL=gpt-4o OPENAI_KEY=FAKE', 'HF_MODEL=/models//llama; KEY=FAKE', 'MODEL_NAME=My Model'].join(eol)), ['gpt-4o', '/models//llama', 'My Model']);
+        assert.deepEqual(models(['OPENAI_MODEL= OPENAI_KEY=FAKE', 'MODEL_ID=gpt-4o --api-key=FAKE'].join(eol)), ['gpt-4o']);
     }
 });
 

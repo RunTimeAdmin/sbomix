@@ -641,6 +641,16 @@ function detectAILocal(dir, pythonComponents = [], opts = {}) {
 
     const allComponents = [...components, ...frameworkComponents];
 
+    // Paths in the reports start at the project folder
+    const inProject = (file) => path.relative(dir, file).split(path.sep).join('/');
+    for (const { aiMetadata } of allComponents) {
+        for (const key of ['sourceFile', 'localPath', 'referencedIn']) {
+            if (aiMetadata?.[key]) aiMetadata[key] = inProject(aiMetadata[key]);
+        }
+    }
+    for (const server of agentic.mcpServers) server.sourceFile = inProject(server.sourceFile);
+    for (const prompt of agentic.prompts)    prompt.path       = inProject(prompt.path);
+
     // Build the list of Hub-resolvable targets for the async enrichment phase
     const enrichTargets = [
         ...[...hfDirs.values()].map(({ config, comp }) => ({ modelId: config.modelId, comp })),

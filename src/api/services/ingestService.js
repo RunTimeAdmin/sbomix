@@ -2,7 +2,8 @@
 
 const orgsRepo = require('../repositories/orgsRepo');
 const { PLAN_LIMITS, resolveEffectivePlan } = require('../plans');
-const { reportable } = require('../../parsers/agentic');
+const { text, LINK } = require('../../component');
+const { reportable, serverName, programName, LOGIN_OPTION } = require('../../parsers/agentic');
 
 class PlanLimitError extends Error {}
 
@@ -103,11 +104,38 @@ function deriveAiSummary(aibom, stats) {
 
 const MAX_MCP_SERVERS = 1000;
 
+const listedServers = (aibom) => {
+    const servers = aibom?.agentic?.mcpServers;
+    return Array.isArray(servers) ? servers.slice(0, MAX_MCP_SERVERS).filter((s) => s && typeof s === 'object') : [];
+};
+
 // Older CLI versions send more of the MCP settings than a report needs.
 function trimAibom(aibom) {
-    const servers = aibom?.agentic?.mcpServers;
-    if (!Array.isArray(servers)) return aibom || null;
-    return { ...aibom, agentic: { ...aibom.agentic, mcpServers: servers.slice(0, MAX_MCP_SERVERS).filter((s) => s && typeof s === 'object').map(reportable) } };
+    if (!aibom || typeof aibom !== 'object') return aibom || null;
+    const out = { ...aibom };
+    if (Array.isArray(aibom.agentic?.mcpServers)) out.agentic = { ...aibom.agentic, mcpServers: listedServers(aibom).map(reportable) };
+    if (Array.isArray(aibom.components)) {
+        out.components = aibom.components.map((c) => (c?.aiMetadata?.command
+            ? { ...c, aiMetadata: { ...c.aiMetadata, command: programName(c.aiMetadata.command) } } : c));
+    }
+    return out;
+}
+
+// True for AI names and versions in the form older CLI versions wrote. They are part of
+// every reference in the files, so such a project has to be scanned again.
+function isOldForm({ cyclonedx, aibom }) {
+    const oldVersion = ({ args }) => {
+        const words = Array.isArray(args) ? args.filter(text) : [];
+        const i = words.findIndex((a) => /@\d/.test(a));
+        return i >= 0 && (LOGIN_OPTION.test(words[i]) || LOGIN_OPTION.test(words[i - 1] ?? ''));
+    };
+    const oldComponent = (c) => {
+        const name = text(c?.name) ?? '';
+        if (name.startsWith('mcp:')) return !/^(?:unpinned|\d[\w.+-]*)$/.test(text(c.version) ?? '') || serverName(name.slice(4)) !== name.slice(4);
+        if (name.startsWith('prompt:') || !['machine-learning-model', 'data'].includes(c?.type)) return false;
+        return (LINK.test(name) && /[?#@]/.test(name)) || /(?:^|[\s;])[\w-]+\s*=/.test(name);
+    };
+    return listedServers(aibom).some(oldVersion) || (Array.isArray(cyclonedx?.components) && cyclonedx.components.some(oldComponent));
 }
 
 async function executeIngestTx(client, orgId, appName, { version, commit, branch, cyclonedx, spdx, stats, aibom }) {
@@ -253,4 +281,4 @@ async function executeIngestTx(client, orgId, appName, { version, commit, branch
     return { sbomId, purlToCompId, appId, ai };
 }
 
-module.exports = { executeIngestTx, PlanLimitError, dedupeComponents, buildVulnRows, deriveAiSummary, trimAibom };
+module.exports = { executeIngestTx, PlanLimitError, dedupeComponents, buildVulnRows, deriveAiSummary, trimAibom, isOldForm };

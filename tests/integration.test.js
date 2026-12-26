@@ -424,6 +424,23 @@ test('ingest route: a repeated purl is a 201, and the response reports what was 
     }
 });
 
+test('ingest route: AI reports in an old form are refused, with what to do', async (t) => {
+    if (!dbAvailable) return t.skip('Postgres unavailable');
+    const { apiKey } = await createTestOrg();
+    const { server, base } = await routeServer(require('../src/api/routes/ingest'));
+    try {
+        const { status, body } = await getJson(base, apiKey, '/api/v1/ingest', { method: 'POST', body: JSON.stringify({
+            app: 'old-form-app', version: '1.0',
+            cyclonedx: { ...EMPTY_CDX, components: [{ type: 'data', name: 'https://h.example.com/set?t=FAKE', version: '1', purl: 'pkg:generic/x@1' }] },
+        }) });
+        assert.strictEqual(status, 400);
+        assert.match(body.error, /Update sbomix/);
+        assert.strictEqual((await db.query("SELECT count(*)::int AS n FROM applications WHERE name = 'old-form-app'")).rows[0].n, 0);
+    } finally {
+        server.close();
+    }
+});
+
 test('ingest route: an SBOM that lists vulnerabilities without ratings is rated from OSV', async (t) => {
     if (!dbAvailable) return t.skip('Postgres unavailable');
     const { apiKey } = await createTestOrg();

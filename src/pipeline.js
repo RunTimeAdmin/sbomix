@@ -133,7 +133,7 @@ async function generateFromDirectory(dir, opts = {}) {
     //    the project's own packages.
     const libCompsForEnrich = allComponents.filter((c) => c.ecosystem !== 'ai' && c.ecosystem !== 'container' && !isLocal(c));
     const baseVulnMap = new Map();
-    const [, osv, , aiEnrich] = await Promise.all([
+    const [, osv, baseImagesChecked, aiEnrich] = await Promise.all([
         runLicenses && libCompsForEnrich.length > 0 ? enrichWithLicenses(libCompsForEnrich) : null,
         runVulns    && libCompsForEnrich.length > 0 ? enrichWithOSV(libCompsForEnrich)      : null,
         runDocker   ? fetchAllBaseVulns(dockerfileAudit, baseVulnMap)                        : null,
@@ -225,7 +225,7 @@ async function generateFromDirectory(dir, opts = {}) {
             dockerfilesScanned: dockerfileAudit.map((a) => a.path),
             vulnerabilities: vulnCount,
             critical: criticalCount,
-            vulnDataIncomplete: runVulns && (skippedFiles > 0 || osv?.incomplete === true),   // some packages were not checked
+            vulnDataIncomplete: (runVulns && (skippedFiles > 0 || osv?.incomplete === true)) || baseImagesChecked === false,   // some packages were not checked
             baseImageVulns: baseVulnCount,
             baseImageCritical: baseCriticalCount,
             qualityScore: computeQualityScore(allComponents, lockFiles, withTree),
@@ -313,26 +313,31 @@ function countVulns(components) {
 const MAX_BASE_IMAGE_LOOKUPS = 20;
 const BASE_IMAGE_CONCURRENCY = 4;
 
+// Returns false when some packages of a base image were not checked.
 async function fetchAllBaseVulns(audits, vulnMap) {
+    let checked = true;
     // Deduplicate across Dockerfiles so a shared base image is only queried once
     const unique = [...new Map(
         audits.flatMap((a) => a.baseImages).map((i) => [i.raw, i])
     ).values()];
     if (unique.length > MAX_BASE_IMAGE_LOOKUPS) {
         console.warn(`[sbomix] ${unique.length} distinct base images; CVE lookup limited to the first ${MAX_BASE_IMAGE_LOOKUPS}`);
+        checked = false;
     }
     const todo = unique.slice(0, MAX_BASE_IMAGE_LOOKUPS);
 
     for (let i = 0; i < todo.length; i += BASE_IMAGE_CONCURRENCY) {
         await Promise.all(todo.slice(i, i + BASE_IMAGE_CONCURRENCY).map(async (img) => {
             try {
-                const vulns = await fetchBaseImageVulns(img);
-                if (vulns && vulns.length > 0) vulnMap.set(img.raw, vulns);
+                const found = await fetchBaseImageVulns(img);
+                if (found?.vulns.length > 0) vulnMap.set(img.raw, found.vulns);
+                if (found?.incomplete) checked = false;
             } catch {
                 // best-effort: never fail the pipeline
             }
         }));
     }
+    return checked;
 }
 
 function makeContainerComponent(img) {
