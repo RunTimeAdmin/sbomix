@@ -19,20 +19,19 @@ function parsePoetryLock(filePath) {
     const data = parseToml(raw);
     const packages = data.package || [];
 
-    // Build name->version map for dep resolution
-    const nameToVersion = new Map();
+    // Build name->purl map for dep resolution. For Python, "Typing_Extensions" is "typing-extensions".
+    const normalName = (name) => name.toLowerCase().replace(/[-_.]+/g, '-');
+    const nameToPurl = new Map();
     for (const pkg of packages) {
-        nameToVersion.set(pkg.name.toLowerCase(), pkg.version);
+        nameToPurl.set(normalName(pkg.name), makePurl('pypi', pkg.name, pkg.version));
     }
 
     return packages.map((pkg) => {
         const deps = pkg.dependencies || {};
         const dependsOn = Object.keys(deps)
             .filter((d) => d.toLowerCase() !== 'python')
-            .map((d) => {
-                const v = nameToVersion.get(d.toLowerCase()) || '*';
-                return makePurl('pypi', d, v);
-            });
+            .map((d) => nameToPurl.get(normalName(d)))
+            .filter(Boolean);   // an optional one that isn't installed has no entry
 
         const licenses = [];
         if (pkg.license) licenses.push(pkg.license);

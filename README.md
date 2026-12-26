@@ -542,14 +542,14 @@ When `api-url` and `api-key` are set, SBOMs are automatically pushed to your SBO
 | **npm** | `pnpm-lock.yaml` v5/v6/v9 | ✅ Full graph | Peer suffix handling |
 | **npm** | `yarn.lock` v1 | ✅ Full graph | |
 | **Python** | `poetry.lock` | ✅ Full graph | |
-| **Python** | `Pipfile.lock` | ✅ Full graph | |
+| **Python** | `Pipfile.lock` | ✅ All packages, no graph | |
 | **Python** | `requirements.txt` | ⚠️ Direct only | Warns on missing transitives. Versions need `==` |
 | **Rust** | `Cargo.lock` | ✅ Full graph | SHA-256 checksums |
 | **Go** | `go.mod` + `go.sum` | ✅ All modules, no graph | Follows `replace`. Before Go 1.17, indirect modules come from `go.sum` |
 | **Java** | `pom.xml` | ✅ declared deps; `mvn` transitives with `--resolve-maven` | Resolves `${property}` vars. Includes build profiles: what the default build doesn't have gets scope `optional` |
-| **Java** | `gradle.lockfile` | ✅ Full graph | Requires `--write-locks` |
+| **Java** | `gradle.lockfile` | ✅ All packages, no graph | Requires `--write-locks` |
 | **.NET** | `packages.lock.json` | ✅ Full graph | SHA-512 hashes |
-| **Ruby** | `Gemfile.lock` | ✅ Full graph | SHA-1 checksums via Bundler |
+| **Ruby** | `Gemfile.lock` | ✅ Full graph | |
 | **PHP** | `composer.lock` | ✅ Full graph | Licenses from package metadata |
 | **Swift** | `Package.resolved` | ⚠️ Direct only | Git SHA hashes |
 | **Dart/Flutter** | `pubspec.lock` | ⚠️ Direct only | SHA-256 hashes |

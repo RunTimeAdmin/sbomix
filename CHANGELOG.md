@@ -11,7 +11,9 @@ Changes to the sbomix CLI, the GitHub Action and the self-hosted API.
   - CycloneDX: when one advisory affects several packages, each entry has its own `bom-ref`. They all had the same one.
   - SPDX: packages with similar names, such as `string_decoder` and `string-decoder`, no longer get the same id.
   - CycloneDX: a license like `MIT OR Apache-2.0` is an `expression`, and one that isn't an SPDX id is a `name`. Both were written as an `id`.
-  - CycloneDX: an AI model names its datasets with `ref`.
+  - CycloneDX: an AI model names its datasets with `ref`, and a benchmark score of 1 or less has no extra field.
+- Rust: packages are linked to their dependencies. `Cargo.lock` gives a version only when there are several, and without one the link led nowhere in CycloneDX and was missing in SPDX.
+- Poetry: a dependency is found when its name is written another way (`typing_extensions` and `typing-extensions`). An optional one that isn't in `poetry.lock` gets no link.
 - API: a license expression in an uploaded SBOM is saved. It was ignored.
 
 ## 2.4.0 (2026-12-25)
