@@ -300,8 +300,9 @@ describe('npm lock entries are listed by the tarball they install', () => {
         for (const link of ['https://registry.yarnpkg.com/lodash/-/lodash-4.17.0.tgz', 'https://registry.yarnpkg.com/lodash/x/../-/lodash-4.17.0.tgz']) {
             for (const key of ['lodash@a.b/c', 'x@npm:lodash@a.b/c', 'FAKE@h.example/x']) assert.ok(yarn(key, link).includes('pkg:npm/lodash@4.17.0'), `${key} ${link}`);
         }
+        for (const link of ['https://m.example/lodash/download/lodash-4.17.0.tgz', 'https://m.example/lodash-4.17.0.tgz?x=1#y']) assert.deepEqual(yarn('lodash@a.b/c', link), ['pkg:npm/lodash@4.17.0'], link);
         for (const key of ['FAKE@h.example/x', 'x@npm:FAKE@h.example/x']) {
-            for (const link of ['https://registry.yarnpkg.com/lodash/-/lodash-4.17.0.tgz', 'https://h.example/x.tgz']) assert.doesNotMatch(yarn(key, link).join(), /FAKE/, `${key} ${link}`);
+            for (const link of ['https://registry.yarnpkg.com/lodash/-/lodash-4.17.0.tgz', 'https://h.example/x.tgz', 'https://FAKE-1.0.0.tgz@h.example/x', 'https://FAKE@h.example/lib-1.0.0.tgz', 'https:FAKE']) assert.doesNotMatch(yarn(key, link).join(), /FAKE/, `${key} ${link}`);
         }
 
         const pip = (line) => parse('requirements.txt', `${line}\n`, parseRequirementsTxt);
