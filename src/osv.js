@@ -237,8 +237,8 @@ async function fetchDetails(ids, timeout) {
 function toVuln(id, record) {
     const vuln = { id, aliases: [], summary: '', severity: severityOf(id), cvss: null, fixedIn: [], url: `https://osv.dev/vulnerability/${id}` };
     try {
-        vuln.aliases  = record.aliases || [];
-        vuln.summary  = record.summary || '';
+        vuln.aliases  = (record.aliases || []).filter((a) => typeof a === 'string');
+        vuln.summary  = String(record.summary || '');
         const vector  = (type) => record.severity?.find((s) => s.type === type)?.score;
         vuln.cvss     = cvss3Score(vector('CVSS_V3'));
         vuln.severity = severityOf(id, vuln.cvss ?? cvss4Score(vector('CVSS_V4')), record.database_specific?.severity);

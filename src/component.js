@@ -8,10 +8,13 @@
 // A git or tarball link in place of a name or version can hold an access token, so no
 // link goes into the SBOM. A package without a version counts as not checked.
 // Composer's "dev-feature/login" is a branch.
-const isLink = (text) => /[/@]/.test(String(text)) && !/^dev-[^@:?]*$/.test(String(text));
-const safeVersion = (version) => (isLink(version) ? 'unknown' : version);
+const isLink = (text) => /[/@]/.test(text) && !/^dev-[^@:?]*$/.test(text);
+// Lock files have text everywhere, but a broken one can have anything
+const isText = (value) => typeof value === 'string' && value !== '';
+const safeVersion = (version) => (!isText(version) || isLink(version) ? 'unknown' : version);
 function safeName(name) {
-    if (!String(name).includes('//')) return name;
+    if (!isText(name)) return 'unknown';
+    if (!name.includes('//')) return name;
     const before = /^@?[^@]*/.exec(name)[0];   // "lib@git+https://..." -> "lib"
     return before.includes('//') ? 'unknown' : before;
 }
@@ -109,7 +112,8 @@ function hexHashes(hashes = []) {
 function createComponent(opts) {
     const { ecosystem } = opts;
     const name    = safeName(opts.name);
-    const version = safeVersion(opts.version);
+    // The version of a package that nobody can name says nothing, and would count as checked
+    const version = isText(opts.name) ? safeVersion(opts.version) : UNKNOWN;
     const purl = makePurl(ecosystem, name, version);
     const hashes = [
         ...(opts.hashes || []),
@@ -122,11 +126,11 @@ function createComponent(opts) {
         ecosystem,
         purl,
         scope: opts.scope || 'required',
-        licenses: opts.licenses || [],
+        licenses: (opts.licenses || []).filter(isText),
         hashes,
         dependsOn: opts.dependsOn || [],
-        description: opts.description || '',
-        homepage: opts.homepage || '',
+        description: isText(opts.description) ? opts.description : '',
+        homepage: isText(opts.homepage) ? opts.homepage : '',
         ...(opts.localPath && { properties: [{ name: LOCAL_PATH, value: safeName(opts.localPath) }] }),
     };
 }

@@ -128,13 +128,13 @@ function isFileInsideRoot(root, p) {
 function parseMCPConfig(filePath) {
     let json;
     try { json = JSON.parse(fs.readFileSync(filePath, 'utf8')); } catch { return []; }
-    const block = json.mcpServers || json.servers || {};
+    const block = json?.mcpServers || json?.servers || {};
     const servers = [];
 
     for (const [name, cfg] of Object.entries(block)) {
         if (!cfg || typeof cfg !== 'object') continue;
         const command = cfg.command || (cfg.url ? '(remote)' : null);
-        const args    = Array.isArray(cfg.args) ? cfg.args : [];
+        const args    = Array.isArray(cfg.args) ? cfg.args.filter((a) => typeof a !== 'object').map(String) : [];
         const env     = cfg.env && typeof cfg.env === 'object' ? Object.keys(cfg.env) : [];
         const url     = cfg.url || null;
         const transport = url ? (cfg.type || 'http/sse') : 'stdio';

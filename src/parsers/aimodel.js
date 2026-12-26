@@ -34,6 +34,7 @@ const SKIP_DIRS = new Set([
 
 // Python packages that signal AI usage — keyed by pip package name (lowercase)
 const AI_PYTHON_PACKAGES = {
+    __proto__: null,   // "constructor" is a package too
     // Core frameworks
     'torch':                  { role: 'framework',    label: 'PyTorch'                    },
     'torchvision':            { role: 'framework',    label: 'PyTorch'                    },
@@ -172,6 +173,11 @@ function detectAIArtifacts(dir, { maxDepth = 4 } = {}) {
     return out;
 }
 
+const text = (value) => (typeof value === 'string' && value ? value : null);
+
+// The names in a field that can hold one, or a list of names or of { name }
+const names = (value) => [value].flat().map((v) => text(v?.name ?? v)).filter(Boolean);
+
 /**
  * Parse a HuggingFace config.json.
  * Returns null if the file doesn't look like an HF model config.
@@ -181,12 +187,12 @@ function parseHFConfig(filePath) {
         const raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
         if (!Object.keys(raw).some(k => HF_CONFIG_SIGNALS.has(k))) return null;
         return {
-            modelId:             raw._name_or_path || null,
-            modelType:           raw.model_type    || null,
-            architectures:       raw.architectures || [],
+            modelId:             text(raw._name_or_path),
+            modelType:           text(raw.model_type),
+            architectures:       names(raw.architectures),
             transformersVersion: raw.transformers_version || null,
             torchDtype:          raw.torch_dtype   || null,
-            datasets:            raw.datasets      || [],
+            datasets:            names(raw.datasets),
             // Pillar 1: architecture & parameters
             precision:           raw.torch_dtype || raw.quantization_config?.bits
                                     ? (raw.torch_dtype || `${raw.quantization_config.bits}-bit`) : null,
@@ -322,4 +328,6 @@ module.exports = {
     scanPythonFilesForModelIds,
     scanEnvFilesForModels,
     AI_PYTHON_PACKAGES,
+    text,
+    names,
 };

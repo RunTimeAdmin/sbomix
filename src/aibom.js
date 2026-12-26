@@ -29,6 +29,8 @@ const {
     scanPythonFilesForModelIds,
     scanEnvFilesForModels,
     AI_PYTHON_PACKAGES,
+    text,
+    names,
 } = require('./parsers/aimodel');
 const { detectAgenticContext } = require('./parsers/agentic');
 const { parseModelCardMarkdown, metricsFromModelIndex } = require('./parsers/modelcard');
@@ -215,10 +217,10 @@ async function fetchHFMeta(modelId, { timeout = 8000 } = {}) {
         const d = await res.json();
         return {
             modelId:      d.modelId || d.id || modelId,
-            sha:          d.sha          || null,
-            pipeline:     d.pipeline_tag || null,
-            license:      d.cardData?.license || null,
-            datasets:     d.cardData?.datasets || [],
+            sha:          text(d.sha),
+            pipeline:     text(d.pipeline_tag),
+            licenses:     names(d.cardData?.license),
+            datasets:     names(d.cardData?.datasets),
             baseModel:    d.cardData?.base_model || null,
             tags:         d.tags || [],
             gated:        !!d.gated,
@@ -433,7 +435,7 @@ function enrichWithHFMeta(comp, meta) {
         }
         comp.purl = comp.purl.replace(/@[^@]*$/, `@${comp.version}`);
     }
-    if (meta.license) comp.licenses = [meta.license];
+    if (meta.licenses.length) comp.licenses = meta.licenses;
     if (meta.pipeline) comp.modelCard.modelParameters.task      = meta.pipeline;
     if (meta.baseModel) comp.modelCard.modelParameters.baseModel = meta.baseModel;
     // Provider-reported benchmark metrics → CycloneDX quantitativeAnalysis
@@ -690,16 +692,14 @@ async function enrichAIComponents(enrichTargets = [], opts = {}) {
             extraThreats.push(threat(THREATS.NO_PROVENANCE, modelId));
         } else {
             enrichWithHFMeta(comp, meta);
-            if (meta.license && RESTRICTED_LICENSES.has(meta.license.toLowerCase())) {
+            const restricted = meta.licenses.find((l) => RESTRICTED_LICENSES.has(l.toLowerCase()));
+            if (restricted) {
                 extraThreats.push(threat(THREATS.RESTRICTED_LICENSE, comp.name,
-                    { description: `${THREATS.RESTRICTED_LICENSE.description} (${meta.license})` }));
+                    { description: `${THREATS.RESTRICTED_LICENSE.description} (${restricted})` }));
             }
             // Datasets reported by the Hub become standalone components (deduped
             // by purl in finalize) so the modelCard's bom-ref reference resolves.
-            for (const ds of (meta.datasets || [])) {
-                const id = typeof ds === 'string' ? ds : ds?.name;
-                if (id) extraComponents.push(makeDatasetComponent(id));
-            }
+            for (const id of meta.datasets) extraComponents.push(makeDatasetComponent(id));
         }
         // Provider-authored considerations (use cases, limitations, ethics)
         if (considerations?.considerations) {
