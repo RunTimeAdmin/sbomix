@@ -122,6 +122,30 @@ function isFileInsideRoot(root, p) {
     } catch { return false; }
 }
 
+// "pkg@1.2.3" -> "1.2.3"
+const PACKAGE_ARG = /^(?:--package=|-p=)?(?:@[\w.-]+\/)?[\w.[\],-]+@(\d+(?:\.\d+(?:\.\d+)?(?:[-+][\w.+-]+)?)?)$/;
+
+/**
+ * What a report says about an MCP server: the program without its path, and the host.
+ * The rest of the command line and the address are settings, and stay out.
+ */
+function reportable(server) {
+    const rest = { ...server };
+    delete rest.args;
+    const command = text(rest.command) || '';
+    const program = (/\.(exe|cmd|bat)$/i.test(command) ? command : command.trim().split(/\s/)[0]).split(/[\\/]/).pop();
+    let url = null;
+    try {
+        const { protocol, host } = new URL(rest.url);
+        if (/^(https?|wss?):$/.test(protocol)) url = `${protocol}//${host}`;
+    } catch { /* not an address */ }
+    return {
+        ...rest, url,
+        command:   /^(?:[\w.+-]+|\(remote\))$/.test(program) ? program : null,
+        transport: /^[\w/-]{1,30}$/.test(rest.transport ?? '') ? rest.transport : (rest.url ? 'http/sse' : 'stdio'),
+    };
+}
+
 /**
  * Parse an MCP config file into a normalized server list.
  * Handles both { mcpServers: {...} } and { servers: {...} } shapes.
@@ -136,10 +160,10 @@ function parseMCPConfig(filePath) {
         if (!cfg || typeof cfg !== 'object') continue;
         const name    = key.toWellFormed();
         const url     = text(cfg.url);
-        const command = text(cfg.command) || (url ? '(remote)' : null);
+        const command = text([cfg.command].flat()[0]) || (url ? '(remote)' : null);
         const args    = Array.isArray(cfg.args) ? cfg.args.filter((a) => typeof a !== 'object').map(String) : [];
         const env     = cfg.env && typeof cfg.env === 'object' ? Object.keys(cfg.env) : [];
-        const transport = url ? (text(cfg.type) || 'http/sse') : 'stdio';
+        const transport = url ? text(cfg.type) : 'stdio';
 
         // Auth signals: env keys that look like secrets, or a header/authorization block
         const authVars = env.filter(k => /(_API_KEY|_TOKEN|_SECRET|PASSWORD|CREDENTIAL)/i.test(k));
@@ -154,8 +178,9 @@ function parseMCPConfig(filePath) {
         const fsRoots  = args.filter(a => BROAD_FS_ROOTS.has(String(a).toLowerCase()));
         const isFilesystem = /filesystem|@modelcontextprotocol\/server-filesystem|fs-server/i.test(name + ' ' + argStr);
 
-        servers.push({
-            name, command, args, transport, url,
+        servers.push(reportable({
+            name, command, transport, url,
+            version: args.map((a) => PACKAGE_ARG.exec(a)?.[1]).find(Boolean) || null,
             requiresAuth, authVars,
             authority: {
                 shellAccess:      !!isShell,
@@ -165,7 +190,7 @@ function parseMCPConfig(filePath) {
                 filesystemRoots:  fsRoots,
             },
             sourceFile: filePath,
-        });
+        }));
     }
     return servers;
 }
@@ -234,4 +259,4 @@ function processPromptFile(fp, includeSnippet) {
     }
 }
 
-module.exports = { detectAgenticContext, parseMCPConfig, sha256File };
+module.exports = { detectAgenticContext, parseMCPConfig, reportable, sha256File };

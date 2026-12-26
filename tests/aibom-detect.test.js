@@ -6,9 +6,12 @@ const fs   = require('node:fs');
 const os   = require('node:os');
 const path = require('node:path');
 
-const { detectAILocal, finalizeAIResult } = require('../src/aibom');
+const { detectAILocal, finalizeAIResult, fetchHFMeta } = require('../src/aibom');
 const { parseMCPConfig } = require('../src/parsers/agentic');
-const { hashWeightFile, parseHFConfig } = require('../src/parsers/aimodel');
+const { hashWeightFile, parseHFConfig, scanEnvFilesForModels } = require('../src/parsers/aimodel');
+const { generateFromDirectory, writeOutputs } = require('../src/pipeline');
+const { formatAiBomReport } = require('../src/aibomReport');
+const { buildAgentTrustReport } = require('../src/agentTrustReport');
 const { generateCycloneDX, validateCycloneDX } = require('../src/generators/cyclonedx');
 const { assessCompliance } = require('../src/ai/compliance');
 const { parseModelCardMarkdown, metricsFromModelIndex } = require('../src/parsers/modelcard');
@@ -283,4 +286,102 @@ test('assessCompliance maps EU AI Act Article 53 controls', () => {
     // architecture detail present → 53.1a satisfied; datasets inventoried → 53.1d satisfied
     assert.strictEqual(art53.find(c => c.control === 'EUAIACT:Art53.1a').status, 'satisfied');
     assert.strictEqual(art53.find(c => c.control === 'EUAIACT:Art53.1d').status, 'satisfied');
+});
+
+// ── What the reports say about settings ──────────────────────────────────────
+
+// Scans the files and returns the result, with the text of every output in `all`
+async function scanAll(t, files) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sbomix-aibom-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const out = path.join(dir, 'out');
+    for (const [file, content] of Object.entries({ 'package-lock.json': { lockfileVersion: 3, packages: { '': {}, 'node_modules/ok': { version: '1.0.0' } } }, ...files })) {
+        fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+        fs.writeFileSync(path.join(dir, file), JSON.stringify(content));
+    }
+    const result = await generateFromDirectory(dir, { vulns: false, licenses: false, docker: false });
+    writeOutputs(result, out);
+    writeOutputs(result, out, { aibomFormat: 'yaml' });
+    const written = fs.readdirSync(out);
+    assert.equal(written.length, 4);
+    const report = buildAgentTrustReport(result, { name: 'app', scanDir: dir });
+    return { ...result, all: [...written.map((f) => fs.readFileSync(path.join(out, f), 'utf8')), formatAiBomReport(result, 'app'), JSON.stringify(report), JSON.stringify(result)].join('\n') };
+}
+
+test('an MCP server is reported by its program, host and version', async (t) => {
+    const mcpServers = {
+        db:      { command: 'npx', args: ['-y', '@example/server-db@1.2.0', 'postgresql://app:FAKE1@db.example.com/x'] },
+        address: { command: 'npx', args: ['@example/server-db', 'postgresql://app:FAKE2@10.0.0.1/x?password=FAKE3'] },
+        flag:    { command: 'uvx', args: ['--token=FAKE4', '--password', 'FAKE5@1-FAKE6', 'login@10.0.0.1', '--key=x@1-FAKE7'] },
+        remote:  { url: 'https://user:FAKE8@mcp.example.com:8443/s/FAKE9/mcp?apiKey=FAKE10#FAKE11', headers: { Authorization: 'Bearer FAKE12' }, type: 'sse FAKE17' },
+        odd:     { url: 'FAKE13@mcp.example.com' },
+        line:    { command: 'npx -y @example/server --key FAKE14', env: { API_TOKEN: 'FAKE15' } },
+        setting: { command: 'KEY=FAKE16 node server.js' },
+        windows: { command: 'C:\\Program Files\\nodejs\\node.exe', args: ['server.js'] },
+        scoped:  { command: 'npx', args: ['--package=@example/tool@2025.11.25'] },
+    };
+    const { all, aiBom, cyclonedx } = await scanAll(t, { '.cursor/mcp.json': { mcpServers } });
+    assert.deepEqual([...new Set(all.match(/FAKE\d+/g))], []);
+    const servers = aiBom.agentic.mcpServers;
+    assert.ok(servers.every((s) => !('args' in s)));
+    assert.equal(servers.find((s) => s.name === 'remote').transport, 'http/sse');
+    assert.deepEqual(servers.map((s) => [s.name, s.command, s.url]), [
+        ['db', 'npx', null], ['address', 'npx', null], ['flag', 'uvx', null], ['remote', '(remote)', 'https://mcp.example.com:8443'], ['odd', '(remote)', null],
+        ['line', 'npx', null], ['setting', null, null], ['windows', 'node.exe', null], ['scoped', 'npx', null],
+    ]);
+    assert.deepEqual(cyclonedx.components.filter((c) => c.name.startsWith('mcp:')).map((c) => c.version),
+        ['1.2.0', 'unpinned', 'unpinned', 'unpinned', 'unpinned', 'unpinned', 'unpinned', 'unpinned', '2025.11.25']);
+});
+
+test('an MCP command given as a list keeps its warnings', () => {
+    const file = path.join(root, 'list.json');
+    fs.writeFileSync(file, JSON.stringify({ mcpServers: { a: { command: ['bash'], args: ['-c', 'x'] }, b: { command: ['npx'], args: ['x'] } } }));
+    assert.deepEqual(parseMCPConfig(file).map((s) => [s.command, s.authority.shellAccess, s.authority.unpinnedSource]), [['bash', true, false], ['npx', false, true]]);
+});
+
+test('a model or dataset given as a link is reported by its address', async (t) => {
+    const config = (name) => ({ model_type: 'llama', _name_or_path: name, datasets: ['https://user:FAKE1@data.example.com/set?sig=FAKE2', 'squad'] });
+    const { all, cyclonedx } = await scanAll(t, {
+        'a/config.json': config('https://user:FAKE3@models.example.com/x?token=FAKE4#FAKE5'), 'b/config.json': config('https://user:FAKE6/FAKE7@h/x'),
+        'c/config.json': config('s3://bucket/model'), 'd/config.json': config('org/model'),
+    });
+    assert.deepEqual([...new Set(all.match(/FAKE\d+/g))], []);
+    assert.deepEqual(cyclonedx.components.filter((c) => c.type !== 'library').map((c) => c.name),
+        ['https://models.example.com/x', 'llama', 's3://bucket/model', 'org/model', 'https://data.example.com/set', 'squad']);
+});
+
+test('only a Hub id is looked up at Hugging Face', async (t) => {
+    const asked = [];
+    t.mock.method(globalThis, 'fetch', async (url) => { asked.push(String(url)); return { ok: false }; });
+    for (const id of ['/home/user/model', 'https://models.example.com/x', '../x', 'org/model/x', 'org/model?x', 'gpt2', null]) assert.equal(await fetchHFMeta(id), null);
+    assert.deepEqual(asked, []);
+    await fetchHFMeta('org/model-1.0_x');
+    assert.deepEqual(asked, ['https://huggingface.co/api/models/org%2Fmodel-1.0_x']);
+});
+
+test('a model name in an env file ends with its line', () => {
+    const file = path.join(root, 'settings.txt');
+    const models = (content) => { fs.writeFileSync(file, content); return scanEnvFilesForModels([{ path: file }]).map((m) => m.modelId); };
+    for (const eol of ['\n', '\r\n']) {
+        assert.deepEqual(models(['OPENAI_MODEL=', 'OPENAI_KEY=FAKE', ''].join(eol)), []);
+        assert.deepEqual(models(['OPENAI_MODEL', '= ', '', 'FAKE'].join(eol)), []);
+        assert.deepEqual(models(['OPENAI_MODEL = "gpt-4o"  # the default', 'MODEL_ID=https://user:FAKE@models.example.com/x?key=FAKE'].join(eol)), ['gpt-4o', 'https://models.example.com/x']);
+    }
+});
+
+test('long runs of spaces and brackets are read quickly', () => {
+    const n = 100_000;
+    const file = path.join(root, 'settings.txt');
+    const start = Date.now();
+    for (const text of [`# a${' '.repeat(n)}x`, `# ${'#'.repeat(n)}x`, `# bias\n- ${'['.repeat(n)}`, `# bias\n- ${'[a]('.repeat(n / 4)}`, `# bias\n- ${' '.repeat(n)}\u2028`,
+        `# bias\n${'['.repeat(n)}`, `# bias\n${`- ${'['.repeat(1000)}\n`.repeat(n / 1000)}`, `# bias\n${`# bias\n- ${'['.repeat(2000)}\n`.repeat(n / 2000)}`]) parseModelCardMarkdown(text);
+    fs.writeFileSync(file, `OPENAI_MODEL=${' '.repeat(n)}x\nMODEL_ID=a${' '.repeat(n)}x`);
+    scanEnvFilesForModels([{ path: file }]);
+    assert.ok(Date.now() - start < 3000, `${Date.now() - start} ms`);
+});
+
+test('a header keeps its title, whatever follows it', () => {
+    const uses = (header) => parseModelCardMarkdown(`${header}\n- chat`)?.considerations.useCases;
+    for (const header of ['# Intended use', '## Intended use ##', '#### Intended use  ####  ', '#\tIntended use#']) assert.deepEqual(uses(header), ['chat'], header);
+    for (const header of ['#Intended use', '##### Intended use', '# ']) assert.equal(uses(header), undefined, header);
 });

@@ -364,17 +364,17 @@ test('an odd answer from OSV does not hide a critical advisory, and never looks 
     const run = async () => (await scan({ 'package-lock.json': LOCK }, { vulns: true, aibomEnrich: false })).stats;
 
     batch = { results: [{ vulns: [{ id: 'GHSA-1' }] }] };
-    const critical = { severity: [{ type: 'CVSS_V3', score: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H' }], database_specific: { severity: 'CRITICAL' } };
+    const critical = { id: 'GHSA-1', severity: [{ type: 'CVSS_V3', score: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H' }], database_specific: { severity: 'CRITICAL' } };
     for (const odd of [{ aliases: 'CVE-2020-1' }, { aliases: [null, ODD] }, { summary: ODD }, { severity: 5 }, { severity: [null, { type: 'CVSS_V3', score: ODD }] },
         { database_specific: { severity: ODD } }, { affected: [{ package: { name: 'ok', ecosystem: 'npm' }, ranges: [{ events: [{ fixed: ODD }] }] }] }]) {
         record = { ...critical, ...odd };
         const { critical: found, vulnDataIncomplete } = await run();
         assert.deepEqual([found, vulnDataIncomplete], [1, false], JSON.stringify(odd));
     }
-    record = null;
-    assert.equal((await run()).vulnDataIncomplete, true);
+    for (record of [null, {}, { code: 5, message: 'not found' }]) assert.equal((await run()).vulnDataIncomplete, true, JSON.stringify(record));
 
-    for (batch of [{}, null, { results: [] }, { results: 5 }, { results: [null] }, { results: [{ vulns: 5 }] }, { results: [{ vulns: [{}] }] }, { results: [{ vulns: [null] }] }]) {
+    for (batch of [{}, null, { results: [] }, { results: 5 }, { results: [null] }, { results: [{ vulns: 5 }] }, { results: [{ vulns: [{}] }] }, { results: [{ vulns: [null] }] },
+        { results: [{ vulns: { id: 'GHSA-1' } }] }, { results: [5] }, { results: [[]] }]) {
         const { vulnerabilities, vulnDataIncomplete } = await run();
         assert.deepEqual([vulnerabilities, vulnDataIncomplete], [0, true], JSON.stringify(batch));
     }

@@ -64,7 +64,7 @@ beforeEach(() => {
         const id = u.split('/v1/vulns/')[1];
         calls.push(id);
         if (failures[id]-- > 0) return { ok: false, status: 503 };
-        return { ok: true, json: async () => (id in EXTRA ? EXTRA[id] : { id, ...RECORDS[id] }) };
+        return { ok: true, json: async () => (EXTRA[id] === null ? null : { id, ...RECORDS[id], ...EXTRA[id] }) };
     };
 });
 afterEach(() => { global.fetch = realFetch; console.warn = realWarn; });
@@ -234,8 +234,9 @@ test('the CLI summary counts the critical one, which is what the Action gate rea
         fs.writeFileSync(path.join(tmp, 'package-lock.json'), JSON.stringify({ name: 'a', lockfileVersion: 3,
             packages: { '': { name: 'a' }, 'node_modules/pkg': { version: '1.2.5' } } }));
         fs.writeFileSync(path.join(tmp, 'fetch.js'), `const R = ${JSON.stringify(RECORDS)};
+            const record = (id) => ({ id, ...R[id] });
             global.fetch = async (u) => ({ ok: true, json: async () => String(u).endsWith('querybatch')
-                ? { results: [{ vulns: Object.keys(R).map((id) => ({ id })) }] } : R[String(u).split('/vulns/')[1]] });`);
+                ? { results: [{ vulns: Object.keys(R).map((id) => ({ id })) }] } : record(String(u).split('/vulns/')[1]) });`);
         const r = spawnSync(process.execPath, ['--require', path.join(tmp, 'fetch.js'), path.join(__dirname, '..', 'bin', 'sbomix.js'),
             tmp, '--no-licenses', '--json', '--out', path.join(tmp, 'out')], { encoding: 'utf8' });
         const { vulnerabilities, critical, vulnDataIncomplete } = JSON.parse(r.stdout);

@@ -295,7 +295,7 @@ test('ingest: a row stored without a severity gets one from OSV, and a push with
     const realFetch = global.fetch;
     global.fetch = async (url) => ({ ok: true, json: async () => (String(url).endsWith('/querybatch')
         ? { results: [{ vulns: [{ id: 'GHSA-sev-0001' }] }] }
-        : { aliases: ['CVE-2021-44906'], summary: 'Prototype Pollution',
+        : { id: 'GHSA-sev-0001', aliases: ['CVE-2021-44906'], summary: 'Prototype Pollution',
             severity: [{ type: 'CVSS_V3', score: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H' }],
             affected: [{ package: { name: 'minimist', ecosystem: 'npm' }, ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '1.2.6' }] }] }] }) });
     try {
@@ -435,7 +435,7 @@ test('ingest route: an SBOM that lists vulnerabilities without ratings is rated 
         if (!u.startsWith('https://api.osv.dev/')) return realFetch(url, init);
         return { ok: true, json: async () => (u.endsWith('/querybatch')
             ? { results: [{ vulns: [{ id: 'GHSA-unrated-1' }] }] }
-            : { severity: [{ type: 'CVSS_V3', score: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H' }] }) };
+            : { id: 'GHSA-unrated-1', severity: [{ type: 'CVSS_V3', score: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H' }] }) };
     };
     try {
         const { status, body } = await getJson(base, apiKey, '/api/v1/ingest', { method: 'POST', body: JSON.stringify({
@@ -520,7 +520,8 @@ test('agent-trust-report: repo layer round-trips a real ingested SBOM into a wor
                 name: 'filesystem', transport: 'stdio', requiresAuth: false,
                 authority: { shellAccess: false, unpinnedSource: true, dangerFlags: false, broadFilesystem: true },
                 sourceFile: 'mcp.json',
-            }],
+                command: '/usr/bin/npx', args: ['--key', 'FAKE'],   // as sent by older CLI versions
+            }, { name: 'remote', command: '(remote)', args: [], url: 'https://user:FAKE@mcp.example.com/FAKE?key=FAKE' }, null],
             prompts: [],
             boundaries: { toolServers: 1, leastAgencyScore: 70 },
         },
@@ -550,6 +551,9 @@ test('agent-trust-report: repo layer round-trips a real ingested SBOM into a wor
     assert.strictEqual(typeof sbomRow.cyclonedx, 'object', 'cyclonedx stored/retrieved as object, not string');
     assert.strictEqual(typeof sbomRow.aibom, 'object', 'aibom stored/retrieved as object, not string');
     assert.strictEqual(sbomRow.aibom.agentic.mcpServers[0].name, 'filesystem');
+    assert.deepStrictEqual(sbomRow.aibom.agentic.mcpServers.map((s) => [s.command, s.url, 'args' in s]),
+        [['npx', null, false], ['(remote)', 'https://mcp.example.com', false], [null, null, false]]);
+    assert.doesNotMatch(JSON.stringify(sbomRow.aibom), /FAKE/);
 
     const components = await sbomsRepo.getComponents(db, sbomId, orgId);
     assert.strictEqual(components.length, 1);
@@ -573,7 +577,7 @@ test('agent-trust-report: repo layer round-trips a real ingested SBOM into a wor
     assert.strictEqual(report.signingSurface.detected, true);
     assert.strictEqual(report.signingSurface.matches[0].name, 'ethers');
     assert.strictEqual(report.signingSurface.envScanPerformed, false, 'no filesystem access server-side');
-    assert.strictEqual(report.mcpToolSurface.serverCount, 1);
+    assert.strictEqual(report.mcpToolSurface.serverCount, 3);
     assert.strictEqual(report.mcpToolSurface.servers[0].name, 'filesystem');
     assert.strictEqual(report.execSummary.leastAgencyScore, 70);
     assert.ok(report.integrity.manifestSha256.match(/^[0-9a-f]{64}$/));

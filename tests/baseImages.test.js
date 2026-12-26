@@ -18,8 +18,8 @@ const reply = (body) => ({ ok: true, status: 200, json: async () => body, text: 
 global.fetch = async (url, init = {}) => {
     const u = String(url);
     if (u.startsWith('https://auth.docker.io/')) return reply({ token: 't' });
-    if (u.includes('/v1/vulns/')) return reply(u.endsWith('0001')
-        ? { summary: 'bad', severity: [{ type: 'CVSS_V3', score: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H' }] } : {});
+    if (u.includes('/v1/vulns/')) return reply({ id: u.split('/v1/vulns/')[1], ...(u.endsWith('0001')
+        && { summary: 'bad', severity: [{ type: 'CVSS_V3', score: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H' }] }) });
     if (u.startsWith('https://api.osv.dev/')) {
         const { queries } = JSON.parse(init.body);
         return reply({ results: queries.map((q) => ({ vulns: CVES[q.version].map((id) => ({ id })) })) });
