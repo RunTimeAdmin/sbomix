@@ -44,7 +44,7 @@ function parseSwiftPackageResolved(filePath) {
             // "git@github.com:apple/swift-nio.git" is short for an ssh:// address
             const url  = new URL(location.replace(/^[\w.-]+@([\w.-]+):/, 'ssh://$1/'));
             const repo = url.pathname.replace(/^\//, '').replace(/\.git$/, '');
-            name = `${url.hostname}/${repo}`;
+            if (url.hostname) name = `${url.hostname}/${repo}`;
         } catch {
             // A folder, or a package from a registry ("mona.LinkedList")
         }

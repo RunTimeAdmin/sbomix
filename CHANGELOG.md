@@ -2,6 +2,12 @@
 
 Changes to the sbomix CLI, the GitHub Action and the self-hosted API.
 
+## Unreleased
+
+### Fixed
+
+- A lock file entry that isn't a package name or version, such as part of a link, is listed as `unknown` in more cases. A homepage is only listed when it is a web address.
+
 ## 2.5.0 (2026-12-25)
 
 ### Fixed

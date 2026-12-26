@@ -16,7 +16,7 @@
 const fs = require('fs');
 const { posix } = require('path');
 const yaml = require('yaml');
-const { createComponent, makePurl, UNKNOWN, EXACT } = require('../component');
+const { createComponent, makePurl, LOGIN, UNKNOWN, EXACT } = require('../component');
 
 // ── package-lock.json ─────────────────────────────────────────────────────────
 
@@ -268,7 +268,7 @@ function parseYarnV1(raw) {
             // In "name@https://..." the name is only the folder's: the link has the package's.
             if (pkgs[1] && /^https?:/.test(range)) pkgs = pkgs[0].version === version ? [pkgs[0]] : [pkgs[0], { name, version: UNKNOWN }];
             return pkgs.map((pkg, k) => ({
-                ...(PACKAGE_NAME.test(pkg.name) ? pkg : { name: UNKNOWN, version: UNKNOWN }),
+                ...(PACKAGE_NAME.test(pkg.name) && !LOGIN.test(pattern) ? pkg : { name: UNKNOWN, version: UNKNOWN }),
                 integrity: k ? '' : integrity,
                 requires: i || k ? {} : requires,
                 _names: k ? [] : [pattern],

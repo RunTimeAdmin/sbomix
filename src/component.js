@@ -23,20 +23,37 @@ function linkAddress(name) {
     return link && !link.pathname.includes('@') ? `${link.protocol}//${link.host}${link.pathname}` : null;
 }
 
+const UNKNOWN = 'unknown';
+
 // A git or tarball link in place of a name or version can hold an access token, so no
 // link goes into the SBOM. A package without a version counts as not checked.
 // Composer's "dev-feature/login" is a branch.
-const isLink = (version) => /[/@]/.test(version) && !/^dev-[^@:?]*$/.test(version);
+const isLink = (version) => /[/@\\:?%]/.test(version) && !/^dev-[^@\\:?%]*$/.test(version);
 // CycloneDX allows 1,024 characters
-const safeVersion = (version) => (!text(version) || version.length > 1024 || isLink(version) ? 'unknown' : version);
+const safeVersion = (version) => (!text(version) || version.length > 1024 || isLink(version) ? UNKNOWN : version);
+
+// "https://host/x", also with one slash, with backslashes or encoded
+const PART_OF_LINK = /\/\/|[:\\]|%3a/i;
+// "token@host.example/x" looks like name@version
+const LOGIN = /^[^/@]+@(?=\w[^/:@]*\.)[^/:@]+[/:]/;
 function safeName(name) {
-    if (!text(name)) return 'unknown';
-    if (!name.includes('//')) return name;
-    const before = /^@?[^@]*/.exec(name)[0];   // "lib@git+https://..." -> "lib"
-    return before.includes('//') ? 'unknown' : before;
+    if (!text(name) || LOGIN.test(name)) return UNKNOWN;
+    const plain = name.split(/[?#][^?#=]*=/, 1)[0];   // without "?key=value"
+    if (!PART_OF_LINK.test(plain) && !/.@[^@]*@/s.test(plain)) return plain || UNKNOWN;
+    const before = /^@?[^@]*/.exec(plain)[0];   // "lib@git+https://..." -> "lib"
+    return PART_OF_LINK.test(before) ? UNKNOWN : before;
 }
 
-const UNKNOWN = 'unknown';
+// The address of a homepage, without a login
+function safeHomepage(value) {
+    const link = text(value) && URL.parse(value);
+    if (!/^https?:$/.test(link?.protocol)) return '';
+    if (!link.username && !link.password) return value;
+    link.username = '';
+    link.password = '';
+    return link.href;
+}
+
 const EXACT   = /^\d+\.\d+\.\d+(?:[-+][\w.+-]+)?$/;   // "1.2.3-rc.1", not a range or a link
 
 function makePurl(ecosystem, rawName, rawVersion) {
@@ -147,7 +164,7 @@ function createComponent(opts) {
         hashes,
         dependsOn: opts.dependsOn || [],
         description: text(opts.description) || '',
-        homepage: text(opts.homepage) || '',
+        homepage: safeHomepage(opts.homepage),
         ...(opts.localPath && { properties: [{ name: LOCAL_PATH, value: safeName(opts.localPath) }] }),
     };
 }
@@ -161,4 +178,4 @@ const isLocal = (comp) => Array.isArray(comp?.properties) && comp.properties.som
 // it counts as not checked, so the scan doesn't look complete.
 const unreadPart = (ecosystem) => createComponent({ name: UNKNOWN, version: UNKNOWN, ecosystem });
 
-module.exports = { text, names, LINK, QUERY, linkAddress, createComponent, unreadPart, isLocal, makePurl, parseIntegritySRI, hexHashes, UNKNOWN, EXACT };
+module.exports = { text, names, LINK, LOGIN, QUERY, linkAddress, createComponent, unreadPart, isLocal, makePurl, parseIntegritySRI, hexHashes, UNKNOWN, EXACT };
