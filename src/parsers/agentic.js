@@ -123,7 +123,28 @@ function isFileInsideRoot(root, p) {
 }
 
 // "pkg@1.2.3" -> "1.2.3"
-const PACKAGE_ARG = /^(?:--package=|-p=)?(?:@[\w.-]+\/)?[\w.[\],-]+@(\d+(?:\.\d+(?:\.\d+)?(?:[-+][\w.+-]+)?)?)$/;
+const PACKAGE_ARG    = /^(?:--package=|-p=|--from=)?(?:@[\w.-]+\/)?[\w.[\],-]+@(\d[\w.+-]*)$/;
+const PACKAGE_RUNNER = /^(?:npx|uvx|pipx|bunx|npm|pnpm|yarn|bun|uv)(?:\.cmd|\.exe)?$/i;
+const SUBCOMMAND     = /^(?:exec|dlx|x|tool|run)$/;
+const BEFORE_PACKAGE = /^(?:-y|--yes|-q|--quiet|-p|--package|--from|--bun|--|--[\w-]+=.*)$/;
+
+// The package is the first argument after the runner that isn't an option.
+// After any other option it can be that option's value.
+function packageVersion(command, args) {
+    const line = [path.basename(command || ''), ...args].flatMap((a) => a.split(/\s+/));   // bash -c "npx pkg@1.2.3"
+    const runner = line.findIndex((a) => PACKAGE_RUNNER.test(a));
+    if (runner < 0) return null;
+    const rest = line.slice(runner + 1).filter((a) => !SUBCOMMAND.test(a));
+    const i = rest.findIndex((a) => !a.startsWith('-') || /^(?:--package|-p|--from)=/.test(a));
+    if (i > 0 && rest[i - 1].startsWith('-') && !BEFORE_PACKAGE.test(rest[i - 1])) return null;
+    return PACKAGE_ARG.exec(rest[i])?.[1] || null;
+}
+
+// "https://host/path" -> "https://host"
+function hostAddress(value) {
+    const link = text(value) && URL.parse(value);
+    return link && /^(https?|wss?):$/.test(link.protocol) ? `${link.protocol}//${link.host}` : null;
+}
 
 /**
  * What a report says about an MCP server: the program without its path, and the host.
@@ -134,15 +155,12 @@ function reportable(server) {
     delete rest.args;
     const command = text(rest.command) || '';
     const program = (/\.(exe|cmd|bat)$/i.test(command) ? command : command.trim().split(/\s/)[0]).split(/[\\/]/).pop();
-    let url = null;
-    try {
-        const { protocol, host } = new URL(rest.url);
-        if (/^(https?|wss?):$/.test(protocol)) url = `${protocol}//${host}`;
-    } catch { /* not an address */ }
     return {
-        ...rest, url,
+        ...rest,
+        name:      hostAddress(rest.name) ?? rest.name,
+        url:       hostAddress(rest.url),
         command:   /^(?:[\w.+-]+|\(remote\))$/.test(program) ? program : null,
-        transport: /^[\w/-]{1,30}$/.test(rest.transport ?? '') ? rest.transport : (rest.url ? 'http/sse' : 'stdio'),
+        transport: /^[\w/-]{1,30}$/.test(text(rest.transport) ?? '') ? rest.transport : (rest.url ? 'http/sse' : 'stdio'),
     };
 }
 
@@ -162,7 +180,7 @@ function parseMCPConfig(filePath) {
         const url     = text(cfg.url);
         const command = text([cfg.command].flat()[0]) || (url ? '(remote)' : null);
         const args    = Array.isArray(cfg.args) ? cfg.args.filter((a) => typeof a !== 'object').map(String) : [];
-        const env     = cfg.env && typeof cfg.env === 'object' ? Object.keys(cfg.env) : [];
+        const env     = cfg.env && typeof cfg.env === 'object' ? Object.keys(cfg.env).map((k) => k.split('=')[0]) : [];
         const transport = url ? text(cfg.type) : 'stdio';
 
         // Auth signals: env keys that look like secrets, or a header/authorization block
@@ -180,7 +198,7 @@ function parseMCPConfig(filePath) {
 
         servers.push(reportable({
             name, command, transport, url,
-            version: args.map((a) => PACKAGE_ARG.exec(a)?.[1]).find(Boolean) || null,
+            version: packageVersion(command, args),
             requiresAuth, authVars,
             authority: {
                 shellAccess:      !!isShell,

@@ -12,11 +12,9 @@ const names = (value) => [value].flat().map((v) => text(v?.name ?? v)).filter((n
 
 // A model or dataset can be a link too, and is listed by its address.
 function linkAddress(name) {
-    if (!name?.includes('//')) return name;
-    try {
-        const { protocol, host, pathname } = new URL(name);
-        return pathname.includes('@') ? null : `${protocol}//${host}${pathname}`;
-    } catch { return null; }
+    if (!/^(?:https?:|[\w+.-]+:\/\/|\/\/[^/]*@)/i.test(name ?? '')) return name;   // "/data//llama" is a folder
+    const link = URL.parse(name);
+    return link && !link.pathname.includes('@') ? `${link.protocol}//${link.host}${link.pathname}` : null;
 }
 
 // A git or tarball link in place of a name or version can hold an access token, so no

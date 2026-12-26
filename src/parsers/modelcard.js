@@ -40,7 +40,7 @@ function splitSections(md) {
     const sections = [];
     let cur = null;
     for (const line of lines) {
-        const h = /^#{1,4}\s+(\S.*)$/.exec(line);
+        const h = /^#{1,4}\s+(\S[^]*)$/.exec(line);
         if (h) {
             if (cur) sections.push(cur);
             cur = { title: h[1].slice(0, MAX_ITEM_CHARS).trim().replace(/#+$/, '').trim(), body: [] };
@@ -137,7 +137,7 @@ function metricsFromModelIndex(modelIndex) {
 }
 
 function pushUnique(arr, items) {
-    for (const it of items) if (!arr.includes(it)) arr.push(it);
+    for (const it of items) if (arr.length < MAX_ITEMS && !arr.includes(it)) arr.push(it);
 }
 
 module.exports = { parseModelCardMarkdown, metricsFromModelIndex, stripFrontmatter, splitSections };

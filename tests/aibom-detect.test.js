@@ -319,18 +319,28 @@ test('an MCP server is reported by its program, host and version', async (t) => 
         setting: { command: 'KEY=FAKE16 node server.js' },
         windows: { command: 'C:\\Program Files\\nodejs\\node.exe', args: ['server.js'] },
         scoped:  { command: 'npx', args: ['--package=@example/tool@2025.11.25'] },
+        value:   { command: 'npx', args: ['-y', 'example-db', '--password', 'Admin@123'] },
+        tail:    { command: 'npx', args: ['--token', 'a@1.2.3-FAKE18', 'example-db', '--secret', 'b@1.2.3-FAKE19'] },
+        login:   { command: 'example-db', args: ['Admin@123'] },
+        python:  { command: 'uvx', args: ['--from', 'tool@1.0.0rc1', 'tool'] },
+        wrapped: { command: 'cmd', args: ['/c', 'npx', '-y', '@example/tool@1.x'] },
+        exec:    { command: 'npm', args: ['exec', '--', '@example/tool@2'] },
+        line2:   { command: 'bash', args: ['-c', 'npx -y @example/tool@1.2.3 --secret b@1.2.3-FAKE22'] },
+        'https://mcp.example.com/FAKE20/sse': { command: 'node', env: { 'API_TOKEN=FAKE21': '' } },
     };
     const { all, aiBom, cyclonedx } = await scanAll(t, { '.cursor/mcp.json': { mcpServers } });
     assert.deepEqual([...new Set(all.match(/FAKE\d+/g))], []);
     const servers = aiBom.agentic.mcpServers;
     assert.ok(servers.every((s) => !('args' in s)));
     assert.equal(servers.find((s) => s.name === 'remote').transport, 'http/sse');
-    assert.deepEqual(servers.map((s) => [s.name, s.command, s.url]), [
+    assert.deepEqual([servers.at(-1).name, servers.at(-1).authVars], ['https://mcp.example.com', ['API_TOKEN']]);
+    assert.deepEqual(servers.slice(0, 9).map((s) => [s.name, s.command, s.url]), [
         ['db', 'npx', null], ['address', 'npx', null], ['flag', 'uvx', null], ['remote', '(remote)', 'https://mcp.example.com:8443'], ['odd', '(remote)', null],
         ['line', 'npx', null], ['setting', null, null], ['windows', 'node.exe', null], ['scoped', 'npx', null],
     ]);
     assert.deepEqual(cyclonedx.components.filter((c) => c.name.startsWith('mcp:')).map((c) => c.version),
-        ['1.2.0', 'unpinned', 'unpinned', 'unpinned', 'unpinned', 'unpinned', 'unpinned', 'unpinned', '2025.11.25']);
+        ['1.2.0', 'unpinned', 'unpinned', 'unpinned', 'unpinned', 'unpinned', 'unpinned', 'unpinned', '2025.11.25',
+            'unpinned', 'unpinned', 'unpinned', '1.0.0rc1', '1.x', '2', '1.2.3', 'unpinned']);
 });
 
 test('an MCP command given as a list keeps its warnings', () => {
@@ -343,11 +353,12 @@ test('a model or dataset given as a link is reported by its address', async (t) 
     const config = (name) => ({ model_type: 'llama', _name_or_path: name, datasets: ['https://user:FAKE1@data.example.com/set?sig=FAKE2', 'squad'] });
     const { all, cyclonedx } = await scanAll(t, {
         'a/config.json': config('https://user:FAKE3@models.example.com/x?token=FAKE4#FAKE5'), 'b/config.json': config('https://user:FAKE6/FAKE7@h/x'),
-        'c/config.json': config('s3://bucket/model'), 'd/config.json': config('org/model'),
+        'c/config.json': config('s3://bucket/model'), 'd/config.json': config('org/model'), 'e/config.json': config('https:/user:FAKE8@models.example.com/y?token=FAKE9'),
+        'f/config.json': config('./out//ckpt-1'), 'g/config.json': config('/data//llama-7b'),
     });
     assert.deepEqual([...new Set(all.match(/FAKE\d+/g))], []);
     assert.deepEqual(cyclonedx.components.filter((c) => c.type !== 'library').map((c) => c.name),
-        ['https://models.example.com/x', 'llama', 's3://bucket/model', 'org/model', 'https://data.example.com/set', 'squad']);
+        ['https://models.example.com/x', 'llama', 's3://bucket/model', 'org/model', 'https://models.example.com/y', './out//ckpt-1', '/data//llama-7b', 'https://data.example.com/set', 'squad']);
 });
 
 test('only a Hub id is looked up at Hugging Face', async (t) => {
@@ -366,15 +377,18 @@ test('a model name in an env file ends with its line', () => {
         assert.deepEqual(models(['OPENAI_MODEL=', 'OPENAI_KEY=FAKE', ''].join(eol)), []);
         assert.deepEqual(models(['OPENAI_MODEL', '= ', '', 'FAKE'].join(eol)), []);
         assert.deepEqual(models(['OPENAI_MODEL = "gpt-4o"  # the default', 'MODEL_ID=https://user:FAKE@models.example.com/x?key=FAKE'].join(eol)), ['gpt-4o', 'https://models.example.com/x']);
+        assert.deepEqual(models(['OPENAI_MODEL=gpt-4o OPENAI_KEY=FAKE', 'HF_MODEL=/models//llama; KEY=FAKE', 'MODEL_NAME=My Model'].join(eol)), ['gpt-4o', '/models//llama', 'My Model']);
     }
 });
 
-test('long runs of spaces and brackets are read quickly', () => {
+test('long and repeated text is read quickly', async () => {
     const n = 100_000;
     const file = path.join(root, 'settings.txt');
     const start = Date.now();
     for (const text of [`# a${' '.repeat(n)}x`, `# ${'#'.repeat(n)}x`, `# bias\n- ${'['.repeat(n)}`, `# bias\n- ${'[a]('.repeat(n / 4)}`, `# bias\n- ${' '.repeat(n)}\u2028`,
-        `# bias\n${'['.repeat(n)}`, `# bias\n${`- ${'['.repeat(1000)}\n`.repeat(n / 1000)}`, `# bias\n${`# bias\n- ${'['.repeat(2000)}\n`.repeat(n / 2000)}`]) parseModelCardMarkdown(text);
+        `# bias\n${'['.repeat(n)}`, `# bias\n${`- ${'['.repeat(1000)}\n`.repeat(n / 1000)}`, `# bias\n${`# bias\n- ${'['.repeat(2000)}\n`.repeat(n / 2000)}`,
+        Array.from({ length: 6000 }, (_, i) => `# Use cases\n${Array.from({ length: 8 }, (_, j) => `- ${i}-${j}`).join('\n')}`).join('\n')]) parseModelCardMarkdown(text);
+    await fetchHFMeta('a'.repeat(n));
     fs.writeFileSync(file, `OPENAI_MODEL=${' '.repeat(n)}x\nMODEL_ID=a${' '.repeat(n)}x`);
     scanEnvFilesForModels([{ path: file }]);
     assert.ok(Date.now() - start < 3000, `${Date.now() - start} ms`);
@@ -382,6 +396,6 @@ test('long runs of spaces and brackets are read quickly', () => {
 
 test('a header keeps its title, whatever follows it', () => {
     const uses = (header) => parseModelCardMarkdown(`${header}\n- chat`)?.considerations.useCases;
-    for (const header of ['# Intended use', '## Intended use ##', '#### Intended use  ####  ', '#\tIntended use#']) assert.deepEqual(uses(header), ['chat'], header);
+    for (const header of ['# Intended use', '## Intended use ##', '#### Intended use  ####  ', '#\tIntended use#', '# Intended use\r\r']) assert.deepEqual(uses(header), ['chat'], header);
     for (const header of ['#Intended use', '##### Intended use', '# ']) assert.equal(uses(header), undefined, header);
 });

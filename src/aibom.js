@@ -203,7 +203,7 @@ const THREATS = {
 
 // ── HuggingFace Hub metadata fetch ───────────────────────────────────────────
 
-const HUB_ID = /^[\w.-]*\w[\w.-]*\/[\w.-]+$/;   // not a folder or a link
+const HUB_ID = /^(?!\.+\/)[\w.-]+\/[\w.-]+$/;   // not a folder or a link
 
 async function fetchHFMeta(modelId, { timeout = 8000 } = {}) {
     if (!HUB_ID.test(modelId)) return null;
