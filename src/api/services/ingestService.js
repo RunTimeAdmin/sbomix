@@ -2,7 +2,7 @@
 
 const orgsRepo = require('../repositories/orgsRepo');
 const { PLAN_LIMITS, resolveEffectivePlan } = require('../plans');
-const { text, LINK } = require('../../component');
+const { text, LINK, QUERY } = require('../../component');
 const { reportable, serverName, programName, packageVersion } = require('../../parsers/agentic');
 
 class PlanLimitError extends Error {}
@@ -141,7 +141,7 @@ function isOldForm({ cyclonedx, aibom }) {
         const name = text(c?.name) ?? '';
         if (name.startsWith('mcp:')) return !/^(?:unpinned|\d[\w.+-]*)$/.test(text(c.version) ?? '') || serverName(name.slice(4)) !== name.slice(4);
         if (name.startsWith('prompt:') || !['machine-learning-model', 'data'].includes(c?.type)) return false;
-        return (LINK.test(name) && /[?#@]/.test(name)) || /\?[\w-]+=|(?:^|[\s;])[\w-]+\s*=/.test(name);
+        return (LINK.test(name) && /[?#@]/.test(name)) || QUERY.test(name) || /(?:^|[\s;])[\w-]+\s*=/.test(name);
     };
     return listedServers(aibom).some(oldVersion) || (Array.isArray(cyclonedx.components) && cyclonedx.components.some(oldComponent));
 }

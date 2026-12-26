@@ -161,7 +161,7 @@ const LOGIN_OPTION = /^--?[\w-]*(?:pass|pwd|token|secret|key|auth|cred)/i;
 function isPinned(args) {
     const words = splitWords(args);
     return words.some((word, i) => {
-        const option = words[i - 1]?.includes('=') ? '' : words[i - 1] ?? '';   // "--name=value" already has its value
+        const option = /=./.test(words[i - 1]) ? '' : words[i - 1] ?? '';   // "--name=value" already has its value
         return (PACKAGE_ARG.test(word) || /==\d|^(?:--from=)?git\+.*@\d/.test(word)) && !LOGIN_OPTION.test(word) && !LOGIN_OPTION.test(option);
     });
 }
@@ -185,6 +185,8 @@ function programName(value) {
     return /^(?:[\w.+-]+|\(remote\))$/.test(program) ? program : null;
 }
 
+const MAX_AUTH_VARS = 100;
+
 /**
  * What a report says about an MCP server: the program without its path, and the host.
  * The rest of the command line and the address are settings, and stay out.
@@ -196,7 +198,7 @@ function reportable(server) {
         command:   programName(server.command),
         transport: /^[\w/-]{1,30}$/.test(text(server.transport) ?? '') ? server.transport : (server.url ? 'http/sse' : 'stdio'),
         url:       hostAddress(server.url),
-        authVars:  [authVars].flat().filter(text).map((v) => v.split('=')[0]),
+        authVars:  [authVars].flat().slice(0, MAX_AUTH_VARS).filter(text).map((v) => v.split('=', 1)[0]),
         version, requiresAuth, authority, sourceFile,
     };
 }
