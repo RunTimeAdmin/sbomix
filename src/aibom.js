@@ -29,9 +29,8 @@ const {
     scanPythonFilesForModelIds,
     scanEnvFilesForModels,
     AI_PYTHON_PACKAGES,
-    text,
-    names,
 } = require('./parsers/aimodel');
+const { text, names } = require('./component');
 const { detectAgenticContext } = require('./parsers/agentic');
 const { parseModelCardMarkdown, metricsFromModelIndex } = require('./parsers/modelcard');
 
@@ -215,18 +214,19 @@ async function fetchHFMeta(modelId, { timeout = 8000 } = {}) {
         });
         if (!res.ok) return null;
         const d = await res.json();
+        const baseModels = names(d.cardData?.base_model);
         return {
             modelId:      d.modelId || d.id || modelId,
             sha:          text(d.sha),
             pipeline:     text(d.pipeline_tag),
             licenses:     names(d.cardData?.license),
             datasets:     names(d.cardData?.datasets),
-            baseModel:    d.cardData?.base_model || null,
+            baseModel:    baseModels.length > 1 ? baseModels : baseModels[0] || null,
             tags:         d.tags || [],
             gated:        !!d.gated,
             disabled:     !!d.disabled,
             author:       modelId.split('/')[0],
-            lastModified: d.lastModified || null,
+            lastModified: text(d.lastModified),
             // Provider-reported benchmark metrics (CycloneDX quantitativeAnalysis)
             metrics:      metricsFromModelIndex(d.cardData?.['model-index']),
         };

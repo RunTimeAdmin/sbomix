@@ -12,6 +12,7 @@
  */
 
 const { cvss4Score } = require('./cvss4');
+const { text } = require('./component');
 
 const OSV_BATCH_URL = 'https://api.osv.dev/v1/querybatch';
 const OSV_VULN_URL  = 'https://api.osv.dev/v1/vulns/';
@@ -140,6 +141,12 @@ function isValidQuery({ version, package: { name, ecosystem } }) {
     return version !== '' && name !== '' && (ecosystem !== 'SwiftURL' || name.includes('/')) && Buffer.byteLength(name) <= 1500 && name.isWellFormed() && version.isWellFormed();
 }
 
+// One result for each query. Without advisories it is {}.
+function isAnswer(results, count) {
+    return Array.isArray(results) && results.length === count
+        && results.every((r) => r && [r.vulns ?? []].flat().every((v) => text(v?.id)));
+}
+
 // One query OSV can't take fails its whole batch, so a failed batch is split to lose
 // only that one. When everything fails, OSV is
 // down: stop after MAX_FAILURES, or LOOKUP_BUDGET_MS after the first failure.
@@ -154,10 +161,10 @@ async function postBatch(queries, timeout, run) {
                 signal: AbortSignal.timeout(timeout),
             });
             if (res.ok) {
-                const { results = [] } = await res.json();
-                return queries.map((_, i) => results[i]);
+                const { results } = await res.json();
+                if (isAnswer(results, queries.length)) return results;
             }
-            run.reason = `HTTP ${res.status}`;
+            run.reason = res.ok ? 'unexpected answer' : `HTTP ${res.status}`;
         } catch (err) {
             run.reason = err.message;
         }
@@ -216,7 +223,8 @@ async function fetchDetails(ids, timeout) {
             for (let attempt = 0; attempt < 2 && !details.has(id) && Date.now() < deadline; attempt++) {
                 try {
                     const res = await fetch(OSV_VULN_URL + encodeURIComponent(id), { signal: AbortSignal.timeout(timeout) });
-                    if (res.ok) details.set(id, await res.json());
+                    const record = res.ok && await res.json();
+                    if (record && typeof record === 'object') details.set(id, record);
                 } catch { /* tried again, then counted below */ }
             }
         }
@@ -237,11 +245,11 @@ async function fetchDetails(ids, timeout) {
 function toVuln(id, record) {
     const vuln = { id, aliases: [], summary: '', severity: severityOf(id), cvss: null, fixedIn: [], url: `https://osv.dev/vulnerability/${id}` };
     try {
-        vuln.aliases  = (record.aliases || []).filter((a) => typeof a === 'string');
-        vuln.summary  = String(record.summary || '');
-        const vector  = (type) => record.severity?.find((s) => s.type === type)?.score;
+        vuln.aliases  = [record.aliases].flat().filter(text);
+        vuln.summary  = text(record.summary) || '';
+        const vector  = (type) => text([record.severity].flat().find((s) => s?.type === type)?.score);
         vuln.cvss     = cvss3Score(vector('CVSS_V3'));
-        vuln.severity = severityOf(id, vuln.cvss ?? cvss4Score(vector('CVSS_V4')), record.database_specific?.severity);
+        vuln.severity = severityOf(id, vuln.cvss ?? cvss4Score(vector('CVSS_V4')), text(record.database_specific?.severity) || '');
     } catch { /* keep what was read */ }
     return vuln;
 }
@@ -290,7 +298,7 @@ function fixesFor(record, comp) {
             if (p.ecosystem !== OSV_ECOSYSTEM[comp.ecosystem] || plain(p.name) !== name) continue;
             for (const range of ranges || []) {
                 if (range.type === 'GIT') continue;
-                for (const { fixed } of range.events || []) if (fixed) fixes.add(fixed);
+                for (const { fixed } of range.events || []) if (text(fixed)) fixes.add(fixed);
             }
         }
     } catch { /* unexpected shape: keep what was read */ }

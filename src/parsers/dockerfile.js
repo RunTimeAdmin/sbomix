@@ -36,8 +36,8 @@ function parseDockerfile(filePath) {
                 // FROM <earlier stage> continues that stage; it is not an image to pull.
                 const isStage = stages.has(imageRef.toLowerCase());
                 if (m[2]) stages.add(m[2].toLowerCase());
-                if (!isStage && imageRef.toLowerCase() !== 'scratch') {
-                    const parsed = parseImageRef(imageRef);
+                const parsed = parseImageRef(imageRef);
+                if (!isStage && imageRef.toLowerCase() !== 'scratch' && parsed.name) {   // Docker refuses "FROM :18"
                     baseImages.push(parsed);
 
                     if (!parsed.tag && !parsed.digest) {

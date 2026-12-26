@@ -20,6 +20,7 @@
 const fs   = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { text } = require('../component');
 
 const SKIP_DIRS = new Set([
     'node_modules', '.git', 'vendor', 'dist', 'build',
@@ -131,13 +132,14 @@ function parseMCPConfig(filePath) {
     const block = json?.mcpServers || json?.servers || {};
     const servers = [];
 
-    for (const [name, cfg] of Object.entries(block)) {
+    for (const [key, cfg] of Object.entries(block)) {
         if (!cfg || typeof cfg !== 'object') continue;
-        const command = cfg.command || (cfg.url ? '(remote)' : null);
+        const name    = key.toWellFormed();
+        const url     = text(cfg.url);
+        const command = text(cfg.command) || (url ? '(remote)' : null);
         const args    = Array.isArray(cfg.args) ? cfg.args.filter((a) => typeof a !== 'object').map(String) : [];
         const env     = cfg.env && typeof cfg.env === 'object' ? Object.keys(cfg.env) : [];
-        const url     = cfg.url || null;
-        const transport = url ? (cfg.type || 'http/sse') : 'stdio';
+        const transport = url ? (text(cfg.type) || 'http/sse') : 'stdio';
 
         // Auth signals: env keys that look like secrets, or a header/authorization block
         const authVars = env.filter(k => /(_API_KEY|_TOKEN|_SECRET|PASSWORD|CREDENTIAL)/i.test(k));

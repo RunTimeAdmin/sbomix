@@ -285,14 +285,22 @@ test('a package with an odd name or version does not stop the scan', async () =>
         'Cargo.lock': 'version = 4\n[[package]]\nname = "odd"\nversion = ""\n\n[[package]]\nname = "ok"\nversion = "1.0.0"\n',
         'pubspec.lock': 'packages:\n  "":\n    dependency: transitive\n    source: hosted\n    version: "1.0.0"\n  ok:\n    dependency: transitive\n    source: hosted\n    version: "1.0.0"\n',
     };
-    for (const [file, content] of Object.entries(cases)) {
+    // In the place of the package "odd"
+    const cargo = (name, version = '1.0.0') => ['Cargo.lock', `version = 4\n[[package]]\nname = "${name}"\nversion = "${version}"\n\n[[package]]\nname = "ok"\nversion = "1.0.0"\n`];
+    const npm3  = (odd) => ['package-lock.json', JSON.stringify({ lockfileVersion: 3, packages: { '': {}, 'node_modules/odd': odd, 'node_modules/ok': { version: '1.0.0' } } })];
+    const more  = [cargo('https://user:pass@example.com/x'), cargo('odd', '1'.repeat(1025)), npm3('1.0.0'), npm3(null), npm3({ link: true })];
+    for (const [file, content] of [...Object.entries(cases), ...more]) {
         const { components, compositions } = (await scan({ [file]: content })).cyclonedx;
-        assert.deepEqual(components.map((c) => c.version).sort(), ['1.0.0', 'unknown'], file);
+        assert.deepEqual(components.map((c) => c.version).sort(), ['1.0.0', 'unknown'], content);
         assert.match(components.find((c) => c.version === '1.0.0').name, /ok$/, file);
         assert.equal(compositions[0].aggregate, 'incomplete', file);
     }
+    // npm writes this for a link to the project itself
+    const { components, compositions } = (await scan(Object.fromEntries([npm3({ resolved: '', link: true })]))).cyclonedx;
+    assert.deepEqual([components.map((c) => c.name), compositions[0].aggregate], [['ok'], 'complete']);
 });
 
+const ODD  = { toString: 1 };   // can't be turned into text
 const LOCK = JSON.stringify({ lockfileVersion: 3, packages: { '': {}, 'node_modules/ok': { version: '1.0.0' } } });
 
 test('odd values in a model config do not stop the scan', async () => {
@@ -300,6 +308,8 @@ test('odd values in a model config do not stop the scan', async () => {
         [{ model_type: 'llama', architectures: 'LlamaForCausalLM', datasets: 'squad' }, 'llama', ['squad']],
         [{ model_type: 'llama', architectures: [5], datasets: [[], 'squad', { name: 'allenai/c4' }] }, 'llama', ['squad', 'allenai/c4']],
         [{ model_type: 5, _name_or_path: {}, architectures: ['LlamaForCausalLM'], datasets: 5 }, 'unknown-model', []],
+        [{ model_type: 'llama', datasets: ['/', '\ud800', 'squad'], torch_dtype: ODD, max_position_embeddings: ODD, hidden_size: ODD, n_layer: 2 }, 'llama', ['\ufffd', 'squad']],
+        [{ model_type: 'llama', torch_dtype: [['x']], transformers_version: ODD, vocab_size: ODD, quantization_config: { quant_method: ODD, bits: ODD } }, 'llama', []],
     ]) {
         const { cyclonedx } = await scan({ 'package-lock.json': LOCK, 'model/config.json': JSON.stringify(config) }, { aibom: true });
         assert.ok(cyclonedx.components.some((c) => c.type === 'machine-learning-model' && c.name === name), JSON.stringify(config));
@@ -310,15 +320,19 @@ test('odd values in a model config do not stop the scan', async () => {
 test('odd values from Hugging Face do not stop the scan', async (t) => {
     let cardData;
     t.mock.method(globalThis, 'fetch', async (url) => (String(url).includes('/api/models/')
-        ? { ok: true, json: async () => ({ id: 'org/m', sha: 5, cardData }) } : { ok: false }));
+        ? { ok: true, json: async () => ({ id: 'org/m', sha: 5, pipeline_tag: '__proto__', lastModified: ODD, cardData }) } : { ok: false }));
     const files = { 'package-lock.json': LOCK, 'app.py': 'from transformers import AutoModel\nAutoModel.from_pretrained("org/m")\n' };
     for (const [data, licenses, datasets, restricted] of [
         [{ license: ['mit', 'llama3'], datasets: 'squad' }, [{ license: { id: 'MIT' } }, { license: { name: 'llama3' } }], ['squad'], true],
         [{ license: 5, datasets: 5 }, undefined, [], false],
         [{ license: 'mit', datasets: ['squad'] }, [{ license: { id: 'MIT' } }], ['squad'], false],
+        [{ license: 'llama3', base_model: ODD, datasets: ['/', '\ud800'] }, [{ license: { name: 'llama3' } }], ['\ufffd'], true],
+        [{ license: 'llama3', 'model-index': [null, { results: 5 }, { results: [null, { metrics: [null, { type: ODD, value: ODD }] }] }] }, [{ license: { name: 'llama3' } }], [], true],
     ]) {
         cardData = data;
-        const { cyclonedx, aiThreats } = await scan(files, { aibom: true, aibomEnrich: true });
+        const { cyclonedx, aiThreats, aiBom } = await scan(files, { aibom: true, aibomEnrich: true });
+        assert.equal(aiBom.components.find((c) => c.name === 'org/m').license, licenses ? [data.license].flat().join(', ') : null);
+        assert.ok(!aiThreats.some((x) => x.id === 'AI-004'), 'the model was found');
         assert.deepEqual(cyclonedx.components.find((c) => c.name === 'org/m').licenses, licenses);
         assert.deepEqual(cyclonedx.components.filter((c) => c.type === 'data').map((c) => c.name), datasets);
         assert.equal(aiThreats.some((x) => x.id === 'AI-006'), restricted);
@@ -330,8 +344,40 @@ test('one odd file does not remove the AI part of the SBOM', async (t) => {
     const { cyclonedx } = await scan({
         'Pipfile.lock': JSON.stringify({ default: { constructor: { version: '==3.0.0' }, torch: { version: '==2.4.1' } } }),
         '.cursor/mcp.json': 'null',
+        '.mcp.json': JSON.stringify({ mcpServers: { 'a\ud800': { command: ODD }, b: { url: 'https://example.com', type: ODD }, c: { url: ODD } } }),
         '.vscode/mcp.json': JSON.stringify({ servers: { db: { command: 'npx', args: [['x@1'], '@a/db@1.2.0', '--port', 8080] } } }),
     }, { aibom: true });
-    assert.deepEqual(cyclonedx.components.filter((c) => c.purl.startsWith('pkg:generic/')).map((c) => `${c.name} ${c.version}`).sort(), ['PyTorch 2.4.1', 'mcp:db 1.2.0']);
+    assert.deepEqual(cyclonedx.components.filter((c) => c.purl.startsWith('pkg:generic/')).map((c) => `${c.name} ${c.version}`).sort(), ['PyTorch 2.4.1', 'mcp:a\ufffd unpinned', 'mcp:b unpinned', 'mcp:c unpinned', 'mcp:db 1.2.0']);
     assert.equal(warn.mock.callCount(), 0);
+});
+
+test('a FROM line without an image name does not stop the scan', async (t) => {
+    t.mock.method(globalThis, 'fetch', async () => ({ ok: false, json: async () => ({}) }));
+    const { cyclonedx } = await scan({ 'package-lock.json': LOCK, Dockerfile: `FROM :18\nFROM @sha256:${'a'.repeat(64)}\nFROM node:18\n` }, { docker: true });
+    assert.deepEqual(cyclonedx.components.filter((c) => c.type === 'container').map((c) => c.name), ['node']);
+});
+
+test('an odd answer from OSV does not hide a critical advisory, and never looks like a clean scan', async (t) => {
+    let batch, record;
+    t.mock.method(console, 'warn', () => {});
+    t.mock.method(globalThis, 'fetch', async (url) => ({ ok: true, json: async () => (String(url).endsWith('/querybatch') ? batch : record) }));
+    const run = async () => (await scan({ 'package-lock.json': LOCK }, { vulns: true, aibomEnrich: false })).stats;
+
+    batch = { results: [{ vulns: [{ id: 'GHSA-1' }] }] };
+    const critical = { severity: [{ type: 'CVSS_V3', score: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H' }], database_specific: { severity: 'CRITICAL' } };
+    for (const odd of [{ aliases: 'CVE-2020-1' }, { aliases: [null, ODD] }, { summary: ODD }, { severity: 5 }, { severity: [null, { type: 'CVSS_V3', score: ODD }] },
+        { database_specific: { severity: ODD } }, { affected: [{ package: { name: 'ok', ecosystem: 'npm' }, ranges: [{ events: [{ fixed: ODD }] }] }] }]) {
+        record = { ...critical, ...odd };
+        const { critical: found, vulnDataIncomplete } = await run();
+        assert.deepEqual([found, vulnDataIncomplete], [1, false], JSON.stringify(odd));
+    }
+    record = null;
+    assert.equal((await run()).vulnDataIncomplete, true);
+
+    for (batch of [{}, null, { results: [] }, { results: 5 }, { results: [null] }, { results: [{ vulns: 5 }] }, { results: [{ vulns: [{}] }] }, { results: [{ vulns: [null] }] }]) {
+        const { vulnerabilities, vulnDataIncomplete } = await run();
+        assert.deepEqual([vulnerabilities, vulnDataIncomplete], [0, true], JSON.stringify(batch));
+    }
+    batch = { results: [{}] };
+    assert.equal((await run()).vulnDataIncomplete, false);
 });

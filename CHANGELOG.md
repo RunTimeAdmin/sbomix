@@ -15,7 +15,9 @@ Changes to the sbomix CLI, the GitHub Action and the self-hosted API.
 - Rust: packages are linked to their dependencies. `Cargo.lock` gives a version only when there are several, and without one the link led nowhere in CycloneDX and was missing in SPDX.
 - Poetry: a dependency is found when its name is written another way (`typing_extensions` and `typing-extensions`). An optional one that isn't in `poetry.lock` gets no link.
 - API: a license expression in an uploaded SBOM is saved. It was ignored.
-- One odd value no longer stops the whole scan. A package without a usable name or version in a lock file (`composer.lock`, `Package.resolved`, `packages.lock.json`, `Pipfile.lock`, `poetry.lock`, `Cargo.lock`, `pubspec.lock`, or `package-lock.json` from npm 6 and older) is listed as `unknown` and counts as not checked. Before, there was no SBOM at all. The same goes for unexpected values in a model's `config.json`, from Hugging Face and in OSV advisories.
+- One odd value no longer stops the whole scan. A package without a usable name or version in a lock file is listed as `unknown` and counts as not checked. Before, there was no SBOM at all for a `composer.lock`, `Package.resolved`, `packages.lock.json`, `Pipfile.lock`, `poetry.lock`, `Cargo.lock`, `pubspec.lock`, `go.mod` or older `package-lock.json` like that. Values of the wrong type in a model's `config.json`, an MCP config, or an answer from Hugging Face or OSV are left out, and so is a `FROM` line without an image name.
+- An answer from OSV without a result for every package counts as incomplete. It looked like a scan without vulnerabilities.
+- npm: a package that isn't an object in `package-lock.json` is listed as `unknown`. It was missing.
 - AI models: `datasets` in `config.json` or on Hugging Face can be a single name, and a model with several licenses on Hugging Face gets all of them. A restricted one among them is reported.
 - AI: an empty MCP config or a Python package named `constructor` no longer removes all AI components from the SBOM.
 
