@@ -69,7 +69,7 @@ function parseGoModules(dir) {
 // without a dot in the first part of its path, so that is a local one too.
 function isOwnModule(name, main) {
     const parts = main.split('/');
-    const repo  = parts.slice(0, /^(?:github\.com|gitlab\.com|bitbucket\.org)$/.test(parts[0]) ? 3 : 2).join('/');
+    const repo  = parts.slice(0, /^(?:github\.com|gitlab\.com|bitbucket\.org|codeberg\.org|gitea\.com|git\.sr\.ht|golang\.org)$/.test(parts[0]) ? 3 : 2).join('/');
     return !name.split('/', 1)[0].includes('.') || `${name}/`.startsWith(`${repo}/`);
 }
 

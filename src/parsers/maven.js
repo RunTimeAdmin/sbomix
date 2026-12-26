@@ -8,7 +8,7 @@ const { spawnSync }     = require('child_process');
 const { createComponent, unreadPart, UNKNOWN } = require('../component');
 
 // Values stay text: read as a number, version 2.10 is 2.1.
-const PARSER = new XMLParser({ ignoreAttributes: false, parseTagValue: false, isArray: (name) => name === 'dependency' || name === 'profile' });
+const PARSER = new XMLParser({ ignoreAttributes: false, parseTagValue: false, htmlEntities: true, isArray: (name) => name === 'dependency' || name === 'profile' });
 
 /**
  * Parse a Maven pom.xml.
@@ -169,7 +169,7 @@ function parseDependencies(part, props, mgmt) {
         for (const version of own ? [own] : mgmt.get(managementKey(dep, props)) || [UNKNOWN]) {
             components.push(createComponent({
                 name:      `${groupId}/${artifactId}`,
-                version:   `${groupId}${artifactId}${version}`.includes('${') ? UNKNOWN : version,
+                version:   `${groupId}${artifactId}${version}`.includes('${') ? UNKNOWN : exactVersion(version),
                 ecosystem: 'maven',
                 hashes:    [],
                 license:   null,
@@ -179,6 +179,12 @@ function parseDependencies(part, props, mgmt) {
     }
 
     return components;
+}
+
+// "[1.2]" is 1.2 and nothing else. With a range, Maven looks for the newest version in it.
+function exactVersion(version) {
+    const exact = version.replace(/^\[([^,[\]()]+)\]$/, '$1').trim();
+    return /[,[\]()]|^(?:LATEST|RELEASE)$/.test(exact) ? UNKNOWN : exact;
 }
 
 function addDependencyMgmt(mgmt, part, props) {

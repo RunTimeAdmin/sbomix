@@ -34,6 +34,13 @@ test('requirements.txt and pom.xml get no points for a lock file', async () => {
     assert.equal(await score({ 'pom.xml': POM }), 25);
 });
 
+test("the project's own packages don't lower the score", async () => {
+    const lock = (own) => JSON.stringify({ lockfileVersion: 3, packages: { '': {}, ...own, 'node_modules/a': { version: '1.0.0', license: 'MIT', integrity: `sha512-${Buffer.alloc(64, 1).toString('base64')}` } } });
+    assert.equal(await score({ 'package-lock.json': lock({}) }), 100);
+    assert.equal(await score({ 'package-lock.json': lock({ 'packages/x': {}, 'packages/y': { version: '1.0.0' } }) }), 100);
+    assert.equal(await score({ 'package-lock.json': JSON.stringify({ lockfileVersion: 3, packages: { 'packages/y': { version: '1.0.0' } } }) }), 50);
+});
+
 test('a project gets points for the share of its files that are lock files', async () => {
     assert.equal(await score({ 'a/poetry.lock': POETRY, 'b/requirements.txt': REQUIREMENTS }), 38);
     assert.equal(await score({ 'a/poetry.lock': POETRY, 'b/poetry.lock': POETRY, 'c/pom.xml': POM, 'd/pom.xml': POM }), 38);
