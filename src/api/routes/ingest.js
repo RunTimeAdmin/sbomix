@@ -4,7 +4,7 @@ const express = require('express');
 const db      = require('../db');
 const { requireScope }         = require('../middleware/auth');
 const { ingestLimiter }        = require('../middleware/rateLimits');
-const { executeIngestTx, PlanLimitError } = require('../services/ingestService');
+const { executeIngestTx, isOldForm, PlanLimitError } = require('../services/ingestService');
 const { osvEnrichAsync }       = require('../services/postIngestAnalysis');
 const { sendVulnAlertIfNew }   = require('../services/emailService');
 const { validateCycloneDX }    = require('../../generators/cyclonedx');
@@ -32,6 +32,9 @@ router.post('/api/v1/ingest', ingestLimiter, requireScope('sbom:ingest'), async 
     const MAX_COMPONENTS = 10_000;
     if ((cyclonedx.components?.length ?? 0) > MAX_COMPONENTS) {
         return res.status(400).json({ error: `SBOM may not contain more than ${MAX_COMPONENTS} components` });
+    }
+    if (isOldForm({ cyclonedx, aibom })) {
+        return res.status(400).json({ error: 'These AI reports are in the form of an older sbomix version. Update sbomix, scan again and upload the new files.' });
     }
     if (version  !== undefined && (typeof version  !== 'string' || version.length  > 100)) {
         return res.status(400).json({ error: 'version must be a string ≤ 100 characters' });

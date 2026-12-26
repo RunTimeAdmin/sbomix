@@ -10,9 +10,12 @@ const text = (value) => (typeof value === 'string' && value ? value.toWellFormed
 // The names in a field that can hold one, or a list of names or of { name }
 const names = (value) => [value].flat().map((v) => text(v?.name ?? v)).filter((name) => /[^/]/.test(name ?? ''));
 
+// "https://host/x", "//user@host/x" or "user:x@host/x", but not a folder like "/data//llama"
+const LINK = /^https?:|:\/\/|^\/\/[^/]*@|^[^/:@]*:[^/\\@]*@[^/@]+\//i;
+
 // A model or dataset can be a link too, and is listed by its address.
 function linkAddress(name) {
-    if (!/^(?:https?:|[\w+.-]+:\/\/|\/\/[^/]*@)/i.test(name ?? '')) return name;   // "/data//llama" is a folder
+    if (!LINK.test(name ?? '')) return name;
     const link = URL.parse(name);
     return link && !link.pathname.includes('@') ? `${link.protocol}//${link.host}${link.pathname}` : null;
 }
@@ -155,4 +158,4 @@ const isLocal = (comp) => Array.isArray(comp?.properties) && comp.properties.som
 // it counts as not checked, so the scan doesn't look complete.
 const unreadPart = (ecosystem) => createComponent({ name: UNKNOWN, version: UNKNOWN, ecosystem });
 
-module.exports = { text, names, linkAddress, createComponent, unreadPart, isLocal, makePurl, parseIntegritySRI, hexHashes, UNKNOWN, EXACT };
+module.exports = { text, names, LINK, linkAddress, createComponent, unreadPart, isLocal, makePurl, parseIntegritySRI, hexHashes, UNKNOWN, EXACT };

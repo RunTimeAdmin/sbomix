@@ -21,6 +21,7 @@ global.fetch = async (url, init = {}) => {
     if (u.includes('/v1/vulns/')) return reply({ id: u.split('/v1/vulns/')[1], ...(u.endsWith('0001')
         && { summary: 'bad', severity: [{ type: 'CVSS_V3', score: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H' }] }) });
     if (u.startsWith('https://api.osv.dev/')) {
+        if (process.env.OSV_DOWN) return { ok: false, status: 503 };
         const { queries } = JSON.parse(init.body);
         return reply({ results: queries.map((q) => ({ vulns: CVES[q.version].map((id) => ({ id })) })) });
     }
@@ -62,6 +63,14 @@ test('an image shared by stages and Dockerfiles is counted once', () => {
     assert.equal(stats.baseImageVulns, 3);
     assert.equal(stats.baseImageCritical, 1);
     assert.equal(stats.totalComponents, 3, 'requests and two images');
+});
+
+test('base images that OSV could not check make the scan incomplete', (t) => {
+    assert.equal(JSON.parse(scan('--json')).vulnDataIncomplete, false);
+    process.env.OSV_DOWN = '1';
+    t.after(() => { delete process.env.OSV_DOWN; });
+    const { baseImageVulns, vulnDataIncomplete } = JSON.parse(scan('--json'));
+    assert.deepEqual([baseImageVulns, vulnDataIncomplete], [0, true]);
 });
 
 test('a stage built on an earlier stage is not a Docker image', () => {
