@@ -2,6 +2,18 @@
 
 Changes to the sbomix CLI, the GitHub Action and the self-hosted API.
 
+## Unreleased
+
+### Fixed
+
+- The CycloneDX and SPDX files follow the official schemas, and the tests check that now. A strict tool could reject the old ones:
+  - Checksums are in hex. For npm, Go and NuGet packages they were in base64, as in the lock file. One with the wrong length for its algorithm is left out, and gets no points in the quality score.
+  - CycloneDX: when one advisory affects several packages, each entry has its own `bom-ref`. They all had the same one.
+  - SPDX: packages with similar names, such as `string_decoder` and `string-decoder`, no longer get the same id.
+  - CycloneDX: a license like `MIT OR Apache-2.0` is an `expression`, and one that isn't an SPDX id is a `name`. Both were written as an `id`.
+  - CycloneDX: an AI model names its datasets with `ref`.
+- API: a license expression in an uploaded SBOM is saved. It was ignored.
+
 ## 2.4.0 (2026-12-25)
 
 ### Fixed

@@ -11,6 +11,7 @@
  */
 
 const crypto = require('crypto');
+const { hexHashes } = require('../component');
 
 const SPDX_VERSION = 'SPDX-2.3';
 
@@ -30,7 +31,7 @@ function generateSPDX(components, meta = {}) {
     const namespace = `https://sbomix.com/sbom/${docName}-${shortHash()}`;
 
     // Compute SPDX IDs once — reused by packages and relationships
-    const spdxIds = new Map(deduped.map((c) => [c.purl, `SPDXRef-${sanitizeSpdxId(c.purl)}`]));
+    const spdxIds = buildSpdxIds(deduped);
 
     const packages = deduped.map((comp) => spdxPackage(comp, spdxIds.get(comp.purl)));
     const relationships = buildRelationships(deduped, spdxIds);
@@ -80,8 +81,9 @@ function spdxPackage(comp, spdxId) {
 
     pkg.copyrightText = 'NOASSERTION';
 
-    if (comp.hashes && comp.hashes.length > 0) {
-        pkg.checksums = comp.hashes.map((h) => ({
+    const hashes = hexHashes(comp.hashes);
+    if (hashes.length > 0) {
+        pkg.checksums = hashes.map((h) => ({
             algorithm: h.alg.replace('-', ''),  // SHA-256 -> SHA256
             checksumValue: h.content,
         }));
@@ -117,6 +119,20 @@ function buildRelationships(components, spdxIds) {
     }
 
     return rels;
+}
+
+// "string_decoder" and "string-decoder" are the same once sanitized. The second gets a hash
+// of its purl at the end.
+function buildSpdxIds(components) {
+    const ids  = new Map();
+    const used = new Set();
+    for (const { purl } of components) {
+        let id = `SPDXRef-${sanitizeSpdxId(purl)}`;
+        while (used.has(id)) id += `-${crypto.createHash('sha256').update(purl).digest('hex').slice(0, 12)}`;
+        used.add(id);
+        ids.set(purl, id);
+    }
+    return ids;
 }
 
 function sanitizeSpdxId(purl) {

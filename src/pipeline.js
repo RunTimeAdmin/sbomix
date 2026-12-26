@@ -9,7 +9,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { UNKNOWN, isLocal } = require('./component');
+const { UNKNOWN, isLocal, hexHashes } = require('./component');
 const { detect, detectDockerfiles } = require('./parsers/detect');
 const { parseLockFile } = require('./parsers/index');
 const { parseDockerfile } = require('./parsers/dockerfile');
@@ -377,7 +377,7 @@ function computeQualityScore(components, lockFiles, withTree) {
 
     for (const c of libs) {
         if (c.purl && !c.purl.includes('NOASSERTION')) withPurl++;
-        if (c.hashes?.length) withHash++;
+        if (hexHashes(c.hashes).length) withHash++;
         if (hasLicense(c)) withLicense++;
     }
 

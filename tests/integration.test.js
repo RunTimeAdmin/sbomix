@@ -171,6 +171,18 @@ test('ingest: stores SBOM and returns sbomId', async (t) => {
     }
 });
 
+test('ingest: stores a license id, name or expression', async (t) => {
+    if (!dbAvailable) return t.skip('Postgres unavailable');
+    const { orgId } = await createTestOrg();
+    const { executeIngestTx } = require('../src/api/services/ingestService');
+    const licenses = { a: [{ license: { id: 'MIT' } }], b: [{ license: { name: 'Custom' } }], c: [{ expression: 'MIT OR Zlib' }], d: undefined };
+    const components = Object.entries(licenses).map(([name, value]) => (
+        { type: 'library', name, version: '1.0.0', purl: `pkg:npm/${name}@1.0.0`, licenses: value }));
+    await db.tx((c) => executeIngestTx(c, orgId, 'license-app', { version: '1', cyclonedx: { ...EMPTY_CDX, components } }));
+    const { rows } = await db.query('SELECT license FROM components WHERE org_id = $1 ORDER BY name', [orgId]);
+    assert.deepStrictEqual(rows.map((r) => r.license), ['MIT', 'Custom', 'MIT OR Zlib', null]);
+});
+
 test('ingest: stores AI-BOM as JSONB object, not string', async (t) => {
     if (!dbAvailable) return t.skip('Postgres unavailable');
     const { orgId } = await createTestOrg();
