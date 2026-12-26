@@ -1061,7 +1061,7 @@ test('registration: the verification token is stored as an HMAC, and the emailed
 
         const ok = await fetch(`${base}/verify`, {
             method: 'POST',
-            headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: `sbomix_verify=${nonce}` },
+            headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: `__Host-sbomix_verify=${nonce}` },
             body: new URLSearchParams({ token, confirm: nonce }).toString(),
         });
         assert.strictEqual(ok.status, 200);

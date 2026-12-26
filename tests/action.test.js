@@ -81,6 +81,10 @@ test('upload with format spdx: says what to change, sends nothing, also with an 
     }
 });
 
+test('the upload step gets the format setting', () => {
+    assert.strictEqual(step('Push to SBOMix API').env.SCAN_FORMAT, '${{ inputs.format }}');
+});
+
 test('every step reads the summary where the scan step writes it', () => {
     assert.match(step('Generate SBOM').run, /--json > "\$RUNNER_TEMP\/sbomix-summary\.json"/);
 });

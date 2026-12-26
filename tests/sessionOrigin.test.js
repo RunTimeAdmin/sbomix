@@ -13,7 +13,7 @@ process.env.HMAC_SECRET = process.env.HMAC_SECRET || 'test-secret';
 const db  = require('../src/api/db');
 const app = require('../src/api/app');
 
-const COOKIE = `sbomix_session=${'a'.repeat(64)}`;
+const COOKIE = `__Host-sbomix_session=${'a'.repeat(64)}`;
 let server, port, changed;
 
 before(async () => {

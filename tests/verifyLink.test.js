@@ -83,7 +83,7 @@ test('opening the sign-up link, even twice, creates nothing and leaves it usable
     assert.match(html, /a@example\.com/);
     assert.match(html, /<script src="\/js\/verify\.js"><\/script>/, 'token leaves the address bar');
     assert.ok(nonce, 'form carries the confirm value');
-    assert.match(cookie, new RegExp(`^sbomix_verify=${nonce}; HttpOnly; SameSite=Strict; Path=/verify; Max-Age=900; Secure$`));
+    assert.match(cookie, new RegExp(`^__Host-sbomix_verify=${nonce}; HttpOnly; Secure; SameSite=Strict; Max-Age=900; Path=/$`));
     assert.strictEqual(r.headers.get('cache-control'), 'no-store');
     assert.strictEqual(r.headers.get('referrer-policy'), 'no-referrer');
 });
@@ -92,9 +92,10 @@ test('a post without the confirm cookie, or with the wrong value, creates nothin
     const { nonce } = await openLink();
     for (const [fields, cookie] of [
         [{ token: TOKEN, confirm: nonce }, null],
-        [{ token: TOKEN, confirm: 'b'.repeat(32) }, `sbomix_verify=${nonce}`],
-        [{ token: TOKEN }, `sbomix_verify=${nonce}`],
-        [{ token: TOKEN, confirm: nonce }, `sbomix_login=${nonce}`],
+        [{ token: TOKEN, confirm: 'b'.repeat(32) }, `__Host-sbomix_verify=${nonce}`],
+        [{ token: TOKEN }, `__Host-sbomix_verify=${nonce}`],
+        [{ token: TOKEN, confirm: nonce }, `__Host-sbomix_login=${nonce}`],
+        [{ token: TOKEN, confirm: nonce }, `sbomix_verify=${nonce}`],
     ]) {
         const r = await confirm(fields, cookie);
         assert.strictEqual(r.status, 400);
@@ -106,7 +107,7 @@ test('a post without the confirm cookie, or with the wrong value, creates nothin
 
 test('the button creates the org, shows the key and signs in, once', async () => {
     const { nonce } = await openLink();
-    const r = await confirm({ token: TOKEN, confirm: nonce }, `sbomix_verify=${nonce}`);
+    const r = await confirm({ token: TOKEN, confirm: nonce }, `__Host-sbomix_verify=${nonce}`);
     assert.strictEqual(r.status, 200);
     const html = await r.text();
     assert.match(html, /id="key"[^>]*>[0-9a-f]{64}</);
@@ -114,17 +115,17 @@ test('the button creates the org, shows the key and signs in, once', async () =>
     assert.strictEqual(r.headers.get('cache-control'), 'no-store');
     assert.deepStrictEqual(calls, ['consume', 'org', 'key', 'session', 'email']);
     const cookies = r.headers.getSetCookie();
-    assert.ok(cookies.some((c) => /^sbomix_session=[0-9a-f]{64}; HttpOnly; Secure; SameSite=Strict/.test(c)));
-    assert.ok(cookies.some((c) => /^sbomix_verify=; .*Max-Age=0/.test(c)));
+    assert.ok(cookies.some((c) => /^__Host-sbomix_session=[0-9a-f]{64}; HttpOnly; Secure; SameSite=Strict/.test(c)));
+    assert.ok(cookies.some((c) => /^__Host-sbomix_verify=; .*Max-Age=0/.test(c)));
 
-    const again = await confirm({ token: TOKEN, confirm: nonce }, `sbomix_verify=${nonce}`);
+    const again = await confirm({ token: TOKEN, confirm: nonce }, `__Host-sbomix_verify=${nonce}`);
     assert.strictEqual(again.status, 410, 'one use only');
     assert.match(await again.text(), /href="\/login"/, 'a reload of the key page points to sign-in');
 });
 
 test('the welcome email carries no API key', async () => {
     const { nonce } = await openLink();
-    const r = await confirm({ token: TOKEN, confirm: nonce }, `sbomix_verify=${nonce}`);
+    const r = await confirm({ token: TOKEN, confirm: nonce }, `__Host-sbomix_verify=${nonce}`);
     const key = (await r.text()).match(/id="key"[^>]*>([0-9a-f]{64})</)[1];
     assert.ok(!mail.html.includes(key));
     assert.doesNotMatch(mail.html, /[0-9a-f]{64}/);
@@ -136,7 +137,7 @@ test('failed or stuck mail still shows the key, since the page is the only place
         mailFails = how === 'fails';
         mailHangs = how === 'hangs';
         const { nonce } = await openLink();
-        const r = await confirm({ token: TOKEN, confirm: nonce }, `sbomix_verify=${nonce}`);
+        const r = await confirm({ token: TOKEN, confirm: nonce }, `__Host-sbomix_verify=${nonce}`);
         assert.strictEqual(r.status, 200, how);
         assert.match(await r.text(), /id="key"[^>]*>[0-9a-f]{64}</, how);
     }
@@ -145,7 +146,7 @@ test('failed or stuck mail still shows the key, since the page is the only place
 test('a post that loses the race for the link creates nothing and says it was used', async () => {
     const { nonce } = await openLink();
     lostRace = true;
-    const r = await confirm({ token: TOKEN, confirm: nonce }, `sbomix_verify=${nonce}`);
+    const r = await confirm({ token: TOKEN, confirm: nonce }, `__Host-sbomix_verify=${nonce}`);
     assert.strictEqual(r.status, 410);
     assert.deepStrictEqual(calls, ['consume']);
     assert.doesNotMatch(r.headers.get('set-cookie') || '', /sbomix_session/);
