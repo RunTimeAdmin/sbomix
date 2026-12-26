@@ -1,7 +1,7 @@
 'use strict';
 
 // Lowest first. Sorting the names themselves would put LOW above CRITICAL.
-const SEVERITIES = `ARRAY['UNKNOWN','LOW','MEDIUM','HIGH','CRITICAL']`;
+const SEVERITIES = `ARRAY['UNKNOWN','NONE','INFO','LOW','MEDIUM','HIGH','CRITICAL']`;
 
 async function listApps(db, orgId) {
     const { rows } = await db.query(
