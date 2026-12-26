@@ -316,6 +316,32 @@ test("ingest: an org's own package doesn't share a row with a public one of the 
     assert.deepStrictEqual(found.map((f) => f.app).sort(), ['has-both', 'uses-public']);
 });
 
+test('ingest: OSV results of several SBOMs with the same packages are stored at the same time', async (t) => {
+    if (!dbAvailable) return t.skip('Postgres unavailable');
+    const { orgId } = await createTestOrg();
+    const { osvEnrichAsync } = require('../src/api/services/postIngestAnalysis');
+    t.mock.method(global, 'fetch', async (url, init) => ({ ok: true, json: async () => (String(url).endsWith('/querybatch')
+        ? { results: JSON.parse(init.body).queries.map(() => ({ vulns: [{ id: 'GHSA-parallel-1' }, { id: 'GHSA-parallel-2' }] })) }
+        : { id: String(url).split('/').pop(), severity: [{ type: 'CVSS_V3', score: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H' }] }) }));
+
+    const components = Array.from({ length: 400 }, (_, i) => ({ name: `p${i}`, version: '1.0.0', purl: `pkg:npm/p${i}@1.0.0` }));
+    const { rows } = await db.query(
+        `INSERT INTO components (org_id, purl, name, version, ecosystem)
+         SELECT $1, t.purl, t.purl, '1.0.0', 'npm' FROM UNNEST($2::text[]) AS t(purl) RETURNING purl, id`,
+        [orgId, components.map((c) => c.purl)]);
+    const ids = new Map(rows.map((r) => [r.purl, r.id]));
+    const { rows: [{ id: sbomId }] } = await db.query(
+        `WITH app AS (INSERT INTO applications (org_id, name) VALUES ($1, 'parallel') RETURNING id)
+         INSERT INTO sboms (app_id, org_id, version, cyclonedx) SELECT id, $1, '1', '{}' FROM app RETURNING id`, [orgId]);
+
+    for (let round = 0; round < 3; round++) {
+        const runs = Array.from({ length: 8 }, (_, i) => osvEnrichAsync(orgId, i % 2 ? components : components.toReversed(), ids, sbomId));
+        assert.deepStrictEqual((await Promise.allSettled(runs)).filter((r) => r.reason).map((r) => r.reason.message), []);
+    }
+    const { rows: [{ n }] } = await db.query('SELECT COUNT(*)::int AS n FROM vulnerabilities WHERE org_id = $1', [orgId]);
+    assert.strictEqual(n, 800);
+});
+
 test('ingest: a row stored without a severity gets one from OSV, and a push without ratings keeps it', async (t) => {
     if (!dbAvailable) return t.skip('Postgres unavailable');
     const { orgId } = await createTestOrg();

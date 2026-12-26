@@ -100,6 +100,7 @@ function take(rows, n) {
     return out;
 }
 
+// Sorted, like in ingestService: two that write the same rows in another order can deadlock.
 async function upsertVulns(orgId, rows) {
     await db.query(
         `INSERT INTO vulnerabilities
@@ -107,6 +108,7 @@ async function upsertVulns(orgId, rows) {
          SELECT t.comp_id, $1, t.osv_id, t.cve_id, t.severity, t.cvss_score, t.fixed_version, t.title
          FROM UNNEST($2::uuid[], $3::text[], $4::text[], $5::text[], $6::numeric[], $7::text[], $8::text[])
               AS t(comp_id, osv_id, cve_id, severity, cvss_score, fixed_version, title)
+         ORDER BY t.comp_id, t.osv_id
          ON CONFLICT (component_id, osv_id) DO UPDATE
            SET cve_id        = COALESCE(EXCLUDED.cve_id, vulnerabilities.cve_id),
                title         = COALESCE(EXCLUDED.title, vulnerabilities.title),

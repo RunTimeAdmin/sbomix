@@ -274,6 +274,7 @@ async function executeIngestTx(client, orgId, appName, { version, commit, branch
              SELECT t.comp_id, $1, t.osv_id, t.cve_id, t.severity, t.cvss_score, NULL, t.title
              FROM UNNEST($2::uuid[], $3::text[], $4::text[], $5::text[], $6::numeric[], $7::text[])
                   AS t(comp_id, osv_id, cve_id, severity, cvss_score, title)
+             ORDER BY t.comp_id, t.osv_id
              ON CONFLICT (component_id, osv_id) DO UPDATE
                SET cve_id       = COALESCE(EXCLUDED.cve_id, vulnerabilities.cve_id),
                    title        = COALESCE(EXCLUDED.title, vulnerabilities.title),

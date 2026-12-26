@@ -6,7 +6,8 @@ Changes to the sbomix CLI, the GitHub Action and the self-hosted API.
 
 ### Fixed
 
-- Self-hosted API: your own package can have the name and version of a public one, such as `utils@1.0.0`. The two shared one row per org, so an app with your own package could show the vulnerabilities of the public one from another app. They have separate rows now, starting with the next SBOM of each app. Run `deploy/migrate_012_own_components.sql` right before you start the new version: the API can't store SBOMs without it, and the old version can't store them after it.
+- Self-hosted API: your own package can have the name and version of a public one, such as `utils@1.0.0`. The two shared one row per org, so an app with your own package could show the vulnerabilities of the public one from another app. They have separate rows now, starting with the next SBOM of each app. Run `deploy/migrate_012_own_components.sql` right before you start the new version: the API can't store SBOMs without it, and the old version can't store them after it. A VEX statement made for your own package stays with the public one: the file has a query that lists them.
+- Self-hosted API: when several SBOMs of an org came in at once, storing the OSV results of one could fail, and its counts stayed at 0.
 
 ## 2.5.0 (2026-12-25)
 
