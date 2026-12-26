@@ -139,22 +139,30 @@ test('an advisory for two packages has an id for each', () => {
     assert.deepEqual(sbom.cyclonedx.vulnerabilities.map((v) => [v.id, v.affects[0].ref]), [['GHSA-1', 'pkg:npm/a@1.0.0'], ['GHSA-1', 'pkg:npm/b@1.0.0']]);
 });
 
-// The links between packages, by name and version, the same in both files
-async function linksOf(file, content) {
+async function scan(files, opts = {}) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sbomix-format-'));
     try {
-        fs.writeFileSync(path.join(dir, file), content);
-        const sbom = await generateFromDirectory(dir, { vulns: false, licenses: false, docker: false, aibom: false });
+        for (const [file, content] of Object.entries(files)) {
+            fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+            fs.writeFileSync(path.join(dir, file), content);
+        }
+        const sbom = await generateFromDirectory(dir, { vulns: false, licenses: false, docker: false, aibom: false, ...opts });
         assertValid(sbom);
-        const short = (purl) => purl.replace(/^pkg:\w+\//, '');
-        const names = new Map(sbom.spdx.packages.map((p) => [p.SPDXID, short(p.externalRefs[0].referenceLocator)]));
-        const links = sbom.cyclonedx.dependencies.flatMap((d) => d.dependsOn.map((to) => `${short(d.ref)} > ${short(to)}`)).sort();
-        assert.deepEqual(sbom.spdx.relationships.filter((r) => r.relationshipType === 'DEPENDS_ON')
-            .map((r) => `${names.get(r.spdxElementId)} > ${names.get(r.relatedSpdxElement)}`).sort(), links);
-        return links;
+        return sbom;
     } finally {
         fs.rmSync(dir, { recursive: true, force: true });
     }
+}
+
+// The links between packages, by name and version, the same in both files
+async function linksOf(file, content) {
+    const { cyclonedx, spdx } = await scan({ [file]: content });
+    const short = (purl) => purl.replace(/^pkg:\w+\//, '');
+    const names = new Map(spdx.packages.map((p) => [p.SPDXID, short(p.externalRefs[0].referenceLocator)]));
+    const links = cyclonedx.dependencies.flatMap((d) => d.dependsOn.map((to) => `${short(d.ref)} > ${short(to)}`)).sort();
+    assert.deepEqual(spdx.relationships.filter((r) => r.relationshipType === 'DEPENDS_ON')
+        .map((r) => `${names.get(r.spdxElementId)} > ${names.get(r.relatedSpdxElement)}`).sort(), links);
+    return links;
 }
 
 test('Cargo.lock: a dependency without a version is the only package with that name', async () => {
@@ -263,4 +271,67 @@ test('AI models, datasets, MCP servers and prompts give valid SBOMs', () => {
     } finally {
         fs.rmSync(dir, { recursive: true, force: true });
     }
+});
+
+// A package without a usable name or version is listed as "unknown", and the scan goes on.
+test('a package with an odd name or version does not stop the scan', async () => {
+    const cases = {
+        'package-lock.json': JSON.stringify({ lockfileVersion: 1, dependencies: { '': { version: '1.0.0' }, ok: { version: '1.0.0' } } }),
+        'composer.lock': JSON.stringify({ packages: [{ name: '', version: '1.0.0' }, { name: 'a/ok', version: '1.0.0', description: 5, homepage: {} }] }),
+        'Package.resolved': JSON.stringify({ version: 2, pins: ['x', { identity: 'ok', location: 'https://github.com/a/ok', state: { version: '1.0.0' } }] }),
+        'packages.lock.json': JSON.stringify({ version: 1, dependencies: { net8: { '': { resolved: '1.0.0' }, ok: { resolved: '1.0.0' } } } }),
+        'Pipfile.lock': JSON.stringify({ default: { '': { version: '==1.0.0' }, ok: { version: '==1.0.0' } } }),
+        'poetry.lock': '[[package]]\nname = "odd"\nversion = 5\n\n[[package]]\nname = "ok"\nversion = "1.0.0"\nlicense = {text = "MIT"}\n',
+        'Cargo.lock': 'version = 4\n[[package]]\nname = "odd"\nversion = ""\n\n[[package]]\nname = "ok"\nversion = "1.0.0"\n',
+        'pubspec.lock': 'packages:\n  "":\n    dependency: transitive\n    source: hosted\n    version: "1.0.0"\n  ok:\n    dependency: transitive\n    source: hosted\n    version: "1.0.0"\n',
+    };
+    for (const [file, content] of Object.entries(cases)) {
+        const { components, compositions } = (await scan({ [file]: content })).cyclonedx;
+        assert.deepEqual(components.map((c) => c.version).sort(), ['1.0.0', 'unknown'], file);
+        assert.match(components.find((c) => c.version === '1.0.0').name, /ok$/, file);
+        assert.equal(compositions[0].aggregate, 'incomplete', file);
+    }
+});
+
+const LOCK = JSON.stringify({ lockfileVersion: 3, packages: { '': {}, 'node_modules/ok': { version: '1.0.0' } } });
+
+test('odd values in a model config do not stop the scan', async () => {
+    for (const [config, name, datasets] of [
+        [{ model_type: 'llama', architectures: 'LlamaForCausalLM', datasets: 'squad' }, 'llama', ['squad']],
+        [{ model_type: 'llama', architectures: [5], datasets: [[], 'squad', { name: 'allenai/c4' }] }, 'llama', ['squad', 'allenai/c4']],
+        [{ model_type: 5, _name_or_path: {}, architectures: ['LlamaForCausalLM'], datasets: 5 }, 'unknown-model', []],
+    ]) {
+        const { cyclonedx } = await scan({ 'package-lock.json': LOCK, 'model/config.json': JSON.stringify(config) }, { aibom: true });
+        assert.ok(cyclonedx.components.some((c) => c.type === 'machine-learning-model' && c.name === name), JSON.stringify(config));
+        assert.deepEqual(cyclonedx.components.filter((c) => c.type === 'data').map((c) => c.name), datasets);
+    }
+});
+
+test('odd values from Hugging Face do not stop the scan', async (t) => {
+    let cardData;
+    t.mock.method(globalThis, 'fetch', async (url) => (String(url).includes('/api/models/')
+        ? { ok: true, json: async () => ({ id: 'org/m', sha: 5, cardData }) } : { ok: false }));
+    const files = { 'package-lock.json': LOCK, 'app.py': 'from transformers import AutoModel\nAutoModel.from_pretrained("org/m")\n' };
+    for (const [data, licenses, datasets, restricted] of [
+        [{ license: ['mit', 'llama3'], datasets: 'squad' }, [{ license: { id: 'MIT' } }, { license: { name: 'llama3' } }], ['squad'], true],
+        [{ license: 5, datasets: 5 }, undefined, [], false],
+        [{ license: 'mit', datasets: ['squad'] }, [{ license: { id: 'MIT' } }], ['squad'], false],
+    ]) {
+        cardData = data;
+        const { cyclonedx, aiThreats } = await scan(files, { aibom: true, aibomEnrich: true });
+        assert.deepEqual(cyclonedx.components.find((c) => c.name === 'org/m').licenses, licenses);
+        assert.deepEqual(cyclonedx.components.filter((c) => c.type === 'data').map((c) => c.name), datasets);
+        assert.equal(aiThreats.some((x) => x.id === 'AI-006'), restricted);
+    }
+});
+
+test('one odd file does not remove the AI part of the SBOM', async (t) => {
+    const warn = t.mock.method(console, 'warn', () => {});
+    const { cyclonedx } = await scan({
+        'Pipfile.lock': JSON.stringify({ default: { constructor: { version: '==3.0.0' }, torch: { version: '==2.4.1' } } }),
+        '.cursor/mcp.json': 'null',
+        '.vscode/mcp.json': JSON.stringify({ servers: { db: { command: 'npx', args: [['x@1'], '@a/db@1.2.0', '--port', 8080] } } }),
+    }, { aibom: true });
+    assert.deepEqual(cyclonedx.components.filter((c) => c.purl.startsWith('pkg:generic/')).map((c) => `${c.name} ${c.version}`).sort(), ['PyTorch 2.4.1', 'mcp:db 1.2.0']);
+    assert.equal(warn.mock.callCount(), 0);
 });
