@@ -3,7 +3,7 @@
 const orgsRepo = require('../repositories/orgsRepo');
 const { PLAN_LIMITS, resolveEffectivePlan } = require('../plans');
 const { text, LINK } = require('../../component');
-const { reportable, serverName, programName, LOGIN_OPTION } = require('../../parsers/agentic');
+const { reportable, serverName, programName, packageVersion } = require('../../parsers/agentic');
 
 class PlanLimitError extends Error {}
 
@@ -121,21 +121,29 @@ function trimAibom(aibom) {
     return out;
 }
 
+// sbomix 2.4.0 and older
+const OLD_CLI = /^(?:[01]\.|2\.[0-3]\.|2\.4\.0$)/;
+
 // True for AI names and versions in the form older CLI versions wrote. They are part of
 // every reference in the files, so such a project has to be scanned again.
 function isOldForm({ cyclonedx, aibom }) {
-    const oldVersion = ({ args }) => {
+    const tools = cyclonedx?.metadata?.tools;
+    const cli   = [tools?.components ?? tools].flat().find((tool) => tool?.name === 'sbomix');
+    if (!OLD_CLI.test(text(cli?.version) ?? '')) return false;
+
+    // It took the version from the first argument with an "@" and a number
+    const oldVersion = ({ command, args }) => {
         const words = Array.isArray(args) ? args.filter(text) : [];
-        const i = words.findIndex((a) => /@\d/.test(a));
-        return i >= 0 && (LOGIN_OPTION.test(words[i]) || LOGIN_OPTION.test(words[i - 1] ?? ''));
+        const word  = words.find((a) => /@\d/.test(a));
+        return word !== undefined && !/^(?:--from=)?git\+/.test(word) && packageVersion(text(command), words) !== word.split('@').pop();
     };
     const oldComponent = (c) => {
         const name = text(c?.name) ?? '';
         if (name.startsWith('mcp:')) return !/^(?:unpinned|\d[\w.+-]*)$/.test(text(c.version) ?? '') || serverName(name.slice(4)) !== name.slice(4);
         if (name.startsWith('prompt:') || !['machine-learning-model', 'data'].includes(c?.type)) return false;
-        return (LINK.test(name) && /[?#@]/.test(name)) || /(?:^|[\s;])[\w-]+\s*=/.test(name);
+        return (LINK.test(name) && /[?#@]/.test(name)) || /\?[\w-]+=|(?:^|[\s;])[\w-]+\s*=/.test(name);
     };
-    return listedServers(aibom).some(oldVersion) || (Array.isArray(cyclonedx?.components) && cyclonedx.components.some(oldComponent));
+    return listedServers(aibom).some(oldVersion) || (Array.isArray(cyclonedx.components) && cyclonedx.components.some(oldComponent));
 }
 
 async function executeIngestTx(client, orgId, appName, { version, commit, branch, cyclonedx, spdx, stats, aibom }) {

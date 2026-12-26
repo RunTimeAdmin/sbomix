@@ -15,7 +15,7 @@ const LINK = /^https?:|:\/\/|^\/\/[^/]*@|^[^/:@]*:[^/\\@]*@[^/@]+\//i;
 
 // A model or dataset can be a link too, and is listed by its address.
 function linkAddress(name) {
-    if (!LINK.test(name ?? '')) return name;
+    if (!LINK.test(name ?? '')) return name && name.replace(/\?[\w-]+=.*/s, '');   // "org/model?key=value"
     const link = URL.parse(name);
     return link && !link.pathname.includes('@') ? `${link.protocol}//${link.host}${link.pathname}` : null;
 }

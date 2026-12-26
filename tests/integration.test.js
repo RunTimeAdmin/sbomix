@@ -431,7 +431,8 @@ test('ingest route: AI reports in an old form are refused, with what to do', asy
     try {
         const { status, body } = await getJson(base, apiKey, '/api/v1/ingest', { method: 'POST', body: JSON.stringify({
             app: 'old-form-app', version: '1.0',
-            cyclonedx: { ...EMPTY_CDX, components: [{ type: 'data', name: 'https://h.example.com/set?t=FAKE', version: '1', purl: 'pkg:generic/x@1' }] },
+            cyclonedx: { ...EMPTY_CDX, metadata: { tools: { components: [{ type: 'application', name: 'sbomix', version: '2.4.0' }] } },
+                components: [{ type: 'data', name: 'https://h.example.com/set?t=FAKE', version: '1', purl: 'pkg:generic/x@1' }] },
         }) });
         assert.strictEqual(status, 400);
         assert.match(body.error, /Update sbomix/);
