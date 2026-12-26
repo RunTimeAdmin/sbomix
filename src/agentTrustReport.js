@@ -74,7 +74,7 @@ function buildAgentTrustReport(pipelineResult, meta = {}) {
 
     // Stored components have no properties, the SBOM does. It can list a package twice: once as
     // the project's own, and once as installed.
-    const listed = cyclonedx?.components || components;
+    const listed = (cyclonedx?.components || components).filter(Boolean);
     const own = new Set(listed.filter(isLocal).map((c) => c.purl));
     for (const c of listed) if (!isLocal(c)) own.delete(c.purl);
     const installed = components.filter((c) => !own.has(c.purl));

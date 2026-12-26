@@ -174,6 +174,7 @@ function signDocument(doc, keys, opts = {}) {
  */
 function signCycloneDX(bom, classicalPrivateKey) {
     const { kty, crv, x } = crypto.createPublicKey(classicalPrivateKey).export({ format: 'jwk' });
+    if (crv !== 'Ed25519') throw new Error('signCycloneDX: classicalPrivateKey is not an Ed25519 key');
     bom.signature = { algorithm: 'Ed25519', publicKey: { kty, crv, x } };
     const bytes = Buffer.from(canonicalize(bom), 'utf8');
     bom.signature.value = crypto.sign(null, bytes, classicalPrivateKey).toString('base64url');

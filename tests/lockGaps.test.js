@@ -151,6 +151,7 @@ test('Pipfile.lock', () => {
     assert.deepEqual(list({ 'Pipfile.lock': JSON.stringify({ default: { a: { path: './vendor/a.txz' }, b: { path: './b' } } }) }), ['a@unknown']);
     const categories = { _meta: { sources: [{ name: 'pypi' }] }, default: { a: { version: '==1.0' } }, develop: { b: { version: '==1.0' } }, docs: { c: { version: '==1.0' } }, constructor: { d: { version: '==1.0' } } };
     assert.deepEqual(parse({ 'Pipfile.lock': JSON.stringify(categories) }).map((c) => [c.name, c.scope]), [['a', 'required'], ['b', 'dev'], ['c', 'optional'], ['d', 'optional']]);
+    assert.deepEqual(list({ 'Pipfile.lock': JSON.stringify({ default: null, docs: null, develop: { b: { version: '==1.0' } } }) }), ['b@1.0']);
 });
 
 test('pom.xml', () => {
