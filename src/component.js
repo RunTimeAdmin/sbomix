@@ -13,9 +13,12 @@ const names = (value) => [value].flat().map((v) => text(v?.name ?? v)).filter((n
 // "https://host/x", "//user@host/x" or "user:x@host/x", but not a folder like "/data//llama"
 const LINK = /^https?:|:\/\/|^\/\/[^/]*@|^[^/:@]*:[^/\\@]*@[^/@]+\//i;
 
+// "?key=value" and "?x&key=value", but not "?rev"
+const QUERY = /\?[^?=]*=.*/s;
+
 // A model or dataset can be a link too, and is listed by its address.
 function linkAddress(name) {
-    if (!LINK.test(name ?? '')) return name && name.replace(/\?[\w-]+=.*/s, '');   // "org/model?key=value"
+    if (!LINK.test(name ?? '')) return name && name.replace(QUERY, '');
     const link = URL.parse(name);
     return link && !link.pathname.includes('@') ? `${link.protocol}//${link.host}${link.pathname}` : null;
 }
@@ -158,4 +161,4 @@ const isLocal = (comp) => Array.isArray(comp?.properties) && comp.properties.som
 // it counts as not checked, so the scan doesn't look complete.
 const unreadPart = (ecosystem) => createComponent({ name: UNKNOWN, version: UNKNOWN, ecosystem });
 
-module.exports = { text, names, LINK, linkAddress, createComponent, unreadPart, isLocal, makePurl, parseIntegritySRI, hexHashes, UNKNOWN, EXACT };
+module.exports = { text, names, LINK, QUERY, linkAddress, createComponent, unreadPart, isLocal, makePurl, parseIntegritySRI, hexHashes, UNKNOWN, EXACT };
