@@ -2,11 +2,11 @@
 
 Changes to the sbomix CLI, the GitHub Action and the self-hosted API.
 
-## Unreleased
+## 2.6.1 (2026-12-26)
 
 ### Fixed
 
-- GitHub Action: the upload to the API works with `format: cyclonedx`. It needed the SPDX file as well and failed without it. With `format: spdx` the error now says what to change.
+- GitHub Action: the upload to the API works with `format: cyclonedx`. It needed the SPDX file as well and failed without it. With `format: spdx` the error now says what to change. An SBOM left over from before the scan is no longer uploaded.
 - GitHub Action: the scan result is kept in the runner's own temp folder. It was a fixed file in `/tmp`, so two jobs at once on the same self-hosted machine could read each other's result.
 - Dashboard and `/api/v1/report`: `critical` and `high` count a finding once, even if several apps have the package. They counted it once per app. A finding with a VEX statement `not_affected` is no longer counted. The numbers per app in the app list are stored with each upload and still include it.
 - `/api/v1/apps/:name/components`: `max_severity` is the most severe open finding. It was the last one in alphabetical order, so a package with a critical and a low finding was `LOW`.
