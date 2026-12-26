@@ -6,7 +6,7 @@
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { dedupeComponents, buildVulnRows, deriveAiSummary } = require('../src/api/services/ingestService');
+const { dedupeComponents, buildVulnRows, deriveAiSummary, trimAibom } = require('../src/api/services/ingestService');
 
 describe('dedupeComponents', () => {
     test('keeps one component per purl, first wins', () => {
@@ -95,4 +95,15 @@ describe('deriveAiSummary', () => {
             { aiModels: 0, aiThreats: 0, aiCritical: 0, leastAgencyScore: null },
         );
     });
+});
+
+test('trimAibom takes any list of servers, and keeps the rest of the document', () => {
+    const doc = (mcpServers) => ({ components: [1], agentic: { prompts: [2], mcpServers } });
+    const trimmed = (servers) => trimAibom(doc(servers)).agentic.mcpServers;
+    const server = { name: 'db', command: 'npx', transport: 'stdio', url: null };
+    assert.deepEqual(trimAibom(doc([{ ...server, args: ['FAKE'] }])), doc([server]));
+    assert.deepEqual(trimmed([null, 1, 'x', { ...server, transport: { toString: 1 }, url: { toString: 1 }, command: 5 }]), [{ ...server, transport: 'http/sse', command: null }]);
+    assert.equal(trimmed(Array(5000).fill({})).length, 1000);
+    for (const odd of [null, undefined]) assert.equal(trimAibom(odd), null);
+    for (const odd of [{}, { agentic: null }, { agentic: { mcpServers: 5 } }]) assert.deepEqual(trimAibom(odd), odd);
 });

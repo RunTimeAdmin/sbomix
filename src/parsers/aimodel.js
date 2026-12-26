@@ -310,7 +310,7 @@ function scanEnvFilesForModels(envFiles) {
         for (const { re, provider } of ENV_MODEL_VARS) {
             const m = re.exec(src);
             if (m) {
-                const modelId = linkAddress(m[1].slice(0, 300).split('#')[0].replace(/^["'\s]+|["'\s]+$/g, ''));
+                const modelId = linkAddress(m[1].slice(0, 300).split(/[#;]|\s\w+\s*=/)[0].replace(/^["'\s]+|["'\s]+$/g, ''));
                 if (modelId) out.push({ modelId, provider, sourceFile: fp });
             }
         }

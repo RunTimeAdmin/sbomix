@@ -521,7 +521,7 @@ test('agent-trust-report: repo layer round-trips a real ingested SBOM into a wor
                 authority: { shellAccess: false, unpinnedSource: true, dangerFlags: false, broadFilesystem: true },
                 sourceFile: 'mcp.json',
                 command: '/usr/bin/npx', args: ['--key', 'FAKE'],   // as sent by older CLI versions
-            }, { name: 'remote', command: '(remote)', args: [], url: 'https://user:FAKE@mcp.example.com/FAKE?key=FAKE' }, null],
+            }, { name: 'remote', command: '(remote)', args: [], url: 'https://user:FAKE@mcp.example.com/FAKE?key=FAKE' }],
             prompts: [],
             boundaries: { toolServers: 1, leastAgencyScore: 70 },
         },
@@ -552,7 +552,7 @@ test('agent-trust-report: repo layer round-trips a real ingested SBOM into a wor
     assert.strictEqual(typeof sbomRow.aibom, 'object', 'aibom stored/retrieved as object, not string');
     assert.strictEqual(sbomRow.aibom.agentic.mcpServers[0].name, 'filesystem');
     assert.deepStrictEqual(sbomRow.aibom.agentic.mcpServers.map((s) => [s.command, s.url, 'args' in s]),
-        [['npx', null, false], ['(remote)', 'https://mcp.example.com', false], [null, null, false]]);
+        [['npx', null, false], ['(remote)', 'https://mcp.example.com', false]]);
     assert.doesNotMatch(JSON.stringify(sbomRow.aibom), /FAKE/);
 
     const components = await sbomsRepo.getComponents(db, sbomId, orgId);
@@ -577,7 +577,7 @@ test('agent-trust-report: repo layer round-trips a real ingested SBOM into a wor
     assert.strictEqual(report.signingSurface.detected, true);
     assert.strictEqual(report.signingSurface.matches[0].name, 'ethers');
     assert.strictEqual(report.signingSurface.envScanPerformed, false, 'no filesystem access server-side');
-    assert.strictEqual(report.mcpToolSurface.serverCount, 3);
+    assert.strictEqual(report.mcpToolSurface.serverCount, 2);
     assert.strictEqual(report.mcpToolSurface.servers[0].name, 'filesystem');
     assert.strictEqual(report.execSummary.leastAgencyScore, 70);
     assert.ok(report.integrity.manifestSha256.match(/^[0-9a-f]{64}$/));

@@ -101,11 +101,13 @@ function deriveAiSummary(aibom, stats) {
     };
 }
 
+const MAX_MCP_SERVERS = 1000;
+
 // Older CLI versions send more of the MCP settings than a report needs.
 function trimAibom(aibom) {
     const servers = aibom?.agentic?.mcpServers;
     if (!Array.isArray(servers)) return aibom || null;
-    return { ...aibom, agentic: { ...aibom.agentic, mcpServers: servers.map(reportable) } };
+    return { ...aibom, agentic: { ...aibom.agentic, mcpServers: servers.slice(0, MAX_MCP_SERVERS).filter((s) => s && typeof s === 'object').map(reportable) } };
 }
 
 async function executeIngestTx(client, orgId, appName, { version, commit, branch, cyclonedx, spdx, stats, aibom }) {
@@ -251,4 +253,4 @@ async function executeIngestTx(client, orgId, appName, { version, commit, branch
     return { sbomId, purlToCompId, appId, ai };
 }
 
-module.exports = { executeIngestTx, PlanLimitError, dedupeComponents, buildVulnRows, deriveAiSummary };
+module.exports = { executeIngestTx, PlanLimitError, dedupeComponents, buildVulnRows, deriveAiSummary, trimAibom };
