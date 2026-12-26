@@ -164,6 +164,13 @@ describe('agentTrustReport', () => {
             const report = buildAgentTrustReport({ ...result, components }, { name: 'x' });
             assert.deepEqual([report.signingSurface.detected, report.execSummary.flags.filter((f) => f.category === 'typosquat')], [false, []]);
         }
+        // Listed twice: as one of its own, and as installed
+        for (const extra of [own.map(({ properties, ...installed }) => installed)]) {
+            for (const listed of [[...own, ...extra], [...extra, ...own]]) {
+                result.cyclonedx.components = listed;
+                assert.equal(buildAgentTrustReport({ ...result, components: extra }, { name: 'x' }).signingSurface.detected, true);
+            }
+        }
     });
 
     test('compliance section carries the non-certification disclaimer', () => {

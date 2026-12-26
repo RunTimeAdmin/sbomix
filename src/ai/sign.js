@@ -166,6 +166,20 @@ function signDocument(doc, keys, opts = {}) {
 }
 
 /**
+ * Sign a CycloneDX BOM with JSF, as its schema asks for: the signature covers the whole
+ * file, itself without its `value`. The schema has no place for a PQC signature.
+ *
+ * @param {object} bom                      - the finished BOM; gets a `signature`
+ * @param {string} classicalPrivateKey      - Ed25519 private key PEM
+ */
+function signCycloneDX(bom, classicalPrivateKey) {
+    const { kty, crv, x } = crypto.createPublicKey(classicalPrivateKey).export({ format: 'jwk' });
+    bom.signature = { algorithm: 'Ed25519', publicKey: { kty, crv, x } };
+    const bytes = Buffer.from(canonicalize(bom), 'utf8');
+    bom.signature.value = crypto.sign(null, bytes, classicalPrivateKey).toString('base64url');
+}
+
+/**
  * Verify a JSF signature block against a document.
  *
  * `valid` needs the signer's public key from the caller. The key inside the
@@ -217,6 +231,7 @@ module.exports = {
     capabilities,
     generateClassicalKeyPair,
     signDocument,
+    signCycloneDX,
     verifyDocument,
     NATIVE_PQC_ALG,
 };

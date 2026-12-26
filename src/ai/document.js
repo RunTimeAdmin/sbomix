@@ -7,14 +7,13 @@
  *   subject → AI component inventory → hash-chained lineage → cryptographic
  *   signature (hybrid PQC-ready) → regulatory control mapping.
  *
- * Serializes to JSON or YAML, and can attach the signature to a CycloneDX BOM's
- * top-level `signature` field (JSF) so a single CycloneDX file carries both the
- * component graph and the lineage attestation reference.
+ * Serializes to JSON or YAML, and can add a reference to the lineage to a CycloneDX
+ * BOM, which is then signed with the same key in its own `signature` field (JSF).
  */
 
 const YAML = require('yaml');
 const { lineageFromComponents, verifyLineage, chainHead } = require('./lineage');
-const { signDocument, verifyDocument, capabilities } = require('./sign');
+const { signDocument, signCycloneDX, verifyDocument, capabilities } = require('./sign');
 const { assessCompliance } = require('./compliance');
 
 const AIBOM_SPEC = 'sbomix-aibom/1.0';
@@ -134,21 +133,11 @@ function serializeAIBom(doc, format = 'json') {
 }
 
 /**
- * Attach the AI BOM signature + lineage reference to a CycloneDX BOM in place.
- * Uses the spec's top-level `signature` (JSF) and a `properties` pointer to the
- * lineage head so the CycloneDX file alone proves which lineage it was signed with.
+ * Add a `properties` pointer to the lineage head to a CycloneDX BOM in place, and with
+ * `keys` sign it: the CycloneDX file alone then proves which lineage it belongs to.
  */
-function attachToCycloneDX(cdxBom, aiBom) {
+function attachToCycloneDX(cdxBom, aiBom, keys) {
     if (!cdxBom || !aiBom) return cdxBom;
-
-    if (aiBom.signature?.value) {
-        cdxBom.signature = {
-            algorithm: aiBom.signature.algorithm,
-            value:     aiBom.signature.value,
-            ...(aiBom.signature.publicKey ? { publicKey: aiBom.signature.publicKey } : {}),
-            ...(aiBom.signature.pqc ? { 'sbomix:pqc': aiBom.signature.pqc } : {}),
-        };
-    }
 
     cdxBom.properties = [
         ...(cdxBom.properties || []),
@@ -157,6 +146,8 @@ function attachToCycloneDX(cdxBom, aiBom) {
         { name: 'sbomix:aibom:complianceCoverage', value: String(aiBom.compliance?.summary.coveragePct ?? 0) },
         { name: 'sbomix:aibom:spec',            value: aiBom.specVersion },
     ];
+    // It covers everything above, so it comes last.
+    if (keys?.classicalPrivateKey) signCycloneDX(cdxBom, keys.classicalPrivateKey);
 
     return cdxBom;
 }

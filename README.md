@@ -415,7 +415,7 @@ How it works:
 4. Pull the in-toto statement blob containing the SPDX 2.3 package list
 5. Batch-query OSV for CVEs across all OS packages
 
-Base image components appear in the CycloneDX output as `type: container` with `pkg:docker/library/node@20-alpine` PURLs. If no SBOM attestation is available (private or older images), the lookup returns `no CVE data` gracefully without failing the pipeline.
+Base image components appear in the CycloneDX output as `type: container` with `pkg:docker/library/node@20-alpine` PURLs, or `pkg:docker/library/node@sha256:...` when the `FROM` line has a digest. If no SBOM attestation is available (private or older images), the lookup returns `no CVE data` gracefully without failing the pipeline.
 
 ### Quality Score
 Every SBOM gets a completeness score (0–100) measuring alignment with CISA 2025 minimum elements: purl coverage, hash coverage, license coverage, and lock-file fidelity. `requirements.txt` and `pom.xml` aren't lock files, so they get no points for the last one. A `pom.xml` does when `--resolve-maven` gets the whole dependency tree.
