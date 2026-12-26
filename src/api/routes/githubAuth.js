@@ -5,6 +5,7 @@ const express = require('express');
 const db      = require('../db');
 const { generateApiKey, hashApiKey } = require('../middleware/auth');
 const { createSession, sessionCookieHeader } = require('../services/sessionService');
+const { setCookie, readCookie } = require('../services/cookies');
 const { sendEmail } = require('../services/emailService');
 const { pageLimiter } = require('../middleware/rateLimits');
 
@@ -23,16 +24,6 @@ const CALLBACK_URL  = `${APP_URL}/auth/github/callback`;
 const STATE_COOKIE = 'sbomix_gh_state';
 const STATE_MAX_AGE = 10 * 60;   // seconds
 
-function stateCookie(value, maxAge) {
-    const secure = process.env.NODE_ENV !== 'development' ? '; Secure' : '';
-    return `${STATE_COOKIE}=${value}; HttpOnly; SameSite=Lax; Path=/auth/github; Max-Age=${maxAge}${secure}`;
-}
-
-function cookieState(req) {
-    const m = (req.headers.cookie || '').match(/(?:^|;\s*)sbomix_gh_state=([0-9a-f]{32})(?:;|$)/);
-    return m ? m[1] : null;
-}
-
 // GET /auth/github — kick off OAuth flow
 router.get('/auth/github', (_req, res) => {
     if (!CLIENT_ID) return res.redirect('/login?error=github_not_configured');
@@ -42,15 +33,15 @@ router.get('/auth/github', (_req, res) => {
     url.searchParams.set('scope',        'read:user user:email');
     const state = crypto.randomBytes(16).toString('hex');
     url.searchParams.set('state',        state);
-    res.setHeader('Set-Cookie', stateCookie(state, STATE_MAX_AGE));
+    res.setHeader('Set-Cookie', setCookie(STATE_COOKIE, state, STATE_MAX_AGE, 'Lax'));
     res.redirect(url.toString());
 });
 
 // GET /auth/github/callback — exchange code, find-or-create org, set session
 router.get('/auth/github/callback', pageLimiter, async (req, res) => {
     const { code, state, error } = req.query;
-    const sameBrowser = typeof state === 'string' && state === cookieState(req);
-    res.setHeader('Set-Cookie', stateCookie('', 0));
+    const sameBrowser = typeof state === 'string' && state === readCookie(req.headers.cookie, STATE_COOKIE);
+    res.setHeader('Set-Cookie', setCookie(STATE_COOKIE, '', 0, 'Lax'));
 
     if (error || typeof code !== 'string' || !sameBrowser) {
         return res.redirect(error === 'access_denied'

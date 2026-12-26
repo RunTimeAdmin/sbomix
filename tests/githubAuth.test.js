@@ -54,7 +54,7 @@ async function startFlow() {
     const res = await fetch(`${base}/auth/github`, { redirect: 'manual' });
     const state = new URL(res.headers.get('location')).searchParams.get('state');
     const cookie = res.headers.get('set-cookie').split(';')[0];
-    assert.match(cookie, /^sbomix_gh_state=[0-9a-f]{32}$/);
+    assert.match(cookie, /^__Host-sbomix_gh_state=[0-9a-f]{32}$/);
     return { state, cookie };
 }
 
@@ -83,15 +83,23 @@ test('callback with a different browser\'s state cookie is refused', async () =>
     assert.strictEqual(txCalls, 0);
 });
 
+test('a state cookie without the prefix is refused', async () => {
+    const { state } = await startFlow();
+    const res = await fetch(`${base}/auth/github/callback?code=c&state=${state}`,
+        { redirect: 'manual', headers: { cookie: `sbomix_gh_state=${state}` } });
+    assert.strictEqual(res.headers.get('location'), '/login?error=invalid');
+    assert.strictEqual(txCalls, 0);
+});
+
 test('the callback works once per browser: it clears the state cookie', async () => {
     const { state, cookie } = await startFlow();
     const res = await fetch(`${base}/auth/github/callback?code=c&state=${state}`,
         { redirect: 'manual', headers: { cookie } });
-    assert.match(res.headers.get('set-cookie'), /^sbomix_gh_state=; .*Max-Age=0/);
+    assert.match(res.headers.get('set-cookie'), /^__Host-sbomix_gh_state=; .*Max-Age=0/);
 });
 
 test('an empty state never matches an empty or missing cookie', async () => {
-    for (const cookie of ['', 'sbomix_gh_state=']) {
+    for (const cookie of ['', '__Host-sbomix_gh_state=']) {
         const res = await fetch(`${base}/auth/github/callback?code=c&state=`,
             { redirect: 'manual', headers: { cookie } });
         assert.strictEqual(res.headers.get('location'), '/login?error=invalid');

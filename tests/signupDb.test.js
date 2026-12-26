@@ -59,7 +59,7 @@ async function githubSignIn(id, email) {
     const state  = new URL(start.headers.get('location')).searchParams.get('state');
     const cookie = start.headers.get('set-cookie').split(';')[0];
     const res = await fetch(`${base}/auth/github/callback?code=c&state=${state}`, { redirect: 'manual', headers: { cookie } });
-    return { location: res.headers.get('location'), signedIn: /sbomix_session=[0-9a-f]{64}/.test(res.headers.get('set-cookie') || '') };
+    return { location: res.headers.get('location'), signedIn: /__Host-sbomix_session=[0-9a-f]{64}/.test(res.headers.get('set-cookie') || '') };
 }
 
 async function insertOrg(email, githubId = null) {

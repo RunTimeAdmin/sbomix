@@ -10,7 +10,8 @@ const {
     createSession, deleteSession,
     sessionCookieHeader, clearCookieHeader,
 } = require('../services/sessionService');
-const { confirmCookie, confirmMatches } = require('../services/confirmCookie');
+const { confirmMatches } = require('../services/confirmCookie');
+const { setCookie } = require('../services/cookies');
 
 const router = express.Router();
 
@@ -74,7 +75,7 @@ router.get('/auth', authLimiter, async (req, res) => {
         if (!found) return res.redirect('/login?error=expired');
 
         const nonce = crypto.randomBytes(16).toString('hex');
-        res.setHeader('Set-Cookie', confirmCookie(CONFIRM_COOKIE, '/auth', nonce, 15 * 60));
+        res.setHeader('Set-Cookie', setCookie(CONFIRM_COOKIE, nonce, 15 * 60));
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
         res.setHeader('Referrer-Policy', 'no-referrer');
         res.setHeader('Cache-Control', 'no-store');
@@ -118,7 +119,7 @@ router.post('/auth', authLimiter, express.urlencoded({ extended: false, limit: '
         if (!orgId) return res.redirect(303, '/login?error=expired');
 
         const sessionToken = await createSession(orgId);
-        res.setHeader('Set-Cookie', [sessionCookieHeader(sessionToken), confirmCookie(CONFIRM_COOKIE, '/auth', '', 0)]);
+        res.setHeader('Set-Cookie', [sessionCookieHeader(sessionToken), setCookie(CONFIRM_COOKIE, '', 0)]);
         res.redirect(303, '/dashboard');
     } catch (err) {
         console.error('[session/auth]', err.message);

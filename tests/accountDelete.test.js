@@ -78,7 +78,7 @@ test('an org with no subscription is searched, then deleted, and the session coo
         ['search', "metadata['org_id']:'org_1'", 10_000],
         ['delete', 'org_1', null],
     ]);
-    assert.match(r.headers.get('set-cookie'), /^sbomix_session=; HttpOnly; Secure; SameSite=Strict; Max-Age=0; Path=\/$/);
+    assert.match(r.headers.get('set-cookie'), /^__Host-sbomix_session=; HttpOnly; Secure; SameSite=Strict; Max-Age=0; Path=\/$/);
 });
 
 test('the stored subscription is cancelled before the org is deleted, and the delete is tied to it', async () => {

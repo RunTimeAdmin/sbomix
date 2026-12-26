@@ -16,7 +16,8 @@ const db      = require('../db');
 const { sendEmail }                         = require('../services/emailService');
 const { hashApiKey, generateApiKey }        = require('../middleware/auth');
 const { registerLimiter, resendKeyLimiter, pageLimiter } = require('../middleware/rateLimits');
-const { confirmCookie, confirmMatches } = require('../services/confirmCookie');
+const { confirmMatches } = require('../services/confirmCookie');
+const { setCookie } = require('../services/cookies');
 const orgsRepo = require('../repositories/orgsRepo');
 const keysRepo = require('../repositories/keysRepo');
 
@@ -86,7 +87,7 @@ router.get('/verify', pageLimiter, async (req, res) => {
         if (!pending) return;
 
         const nonce = crypto.randomBytes(16).toString('hex');
-        res.setHeader('Set-Cookie', confirmCookie(CONFIRM_COOKIE, '/verify', nonce, 15 * 60));
+        res.setHeader('Set-Cookie', setCookie(CONFIRM_COOKIE, nonce, 15 * 60));
         // replaceState takes the token out of the address bar and history. The
         // button is disabled on submit because a second post finds the link used.
         res.send(page('Confirm your email',
@@ -130,7 +131,7 @@ router.post('/verify', pageLimiter, express.urlencoded({ extended: false, limit:
         // createSession runs after the transaction commits: dashboard_sessions has a
         // FK to organizations, so the org must be visible to the connection pool first.
         const sessionToken = await createSession(orgId);
-        res.setHeader('Set-Cookie', [sessionCookieHeader(sessionToken), confirmCookie(CONFIRM_COOKIE, '/verify', '', 0)]);
+        res.setHeader('Set-Cookie', [sessionCookieHeader(sessionToken), setCookie(CONFIRM_COOKIE, '', 0)]);
 
         // Not awaited: the key is only on the page below, so slow or failed mail must not hold it up.
         sendEmail({

@@ -63,7 +63,7 @@ test('opening the link shows a confirm page and does not sign in or use the toke
     assert.match(html, /Acme &lt;script&gt;x&lt;\/script&gt;/, 'org name escaped');
     assert.match(html, /<script src="\/js\/auth\.js"><\/script>/, 'token leaves the address bar');
     assert.ok(nonce, 'form carries the confirm value');
-    assert.match(cookie, new RegExp(`^sbomix_login=${nonce}; HttpOnly; SameSite=Strict; Path=/auth; Max-Age=900`));
+    assert.match(cookie, new RegExp(`^__Host-sbomix_login=${nonce}; HttpOnly; Secure; SameSite=Strict; Max-Age=900; Path=/$`));
     assert.doesNotMatch(cookie, /sbomix_session/);
     assert.ok(!used() && !session());
 });
@@ -81,22 +81,22 @@ test('a post without the confirm cookie (another site\'s form) does not sign in'
 test('a post whose confirm value does not match the cookie does not sign in', async () => {
     const { nonce } = await openLink();
     queries = [];
-    const r = await confirm({ token: TOKEN, confirm: 'b'.repeat(32) }, `sbomix_login=${nonce}`);
+    const r = await confirm({ token: TOKEN, confirm: 'b'.repeat(32) }, `__Host-sbomix_login=${nonce}`);
     assert.strictEqual(r.headers.get('location'), '/login?error=invalid');
     assert.ok(!used() && !session());
 });
 
 test('the click from the confirm page signs in and clears the confirm cookie', async () => {
     const { nonce } = await openLink();
-    const r = await confirm({ token: TOKEN, confirm: nonce }, `sbomix_login=${nonce}`);
+    const r = await confirm({ token: TOKEN, confirm: nonce }, `__Host-sbomix_login=${nonce}`);
     assert.strictEqual(r.status, 303);
     assert.strictEqual(r.headers.get('location'), '/dashboard');
     const cookies = r.headers.getSetCookie();
-    assert.ok(cookies.some((c) => /^sbomix_session=[0-9a-f]{64}; HttpOnly; Secure; SameSite=Strict/.test(c)));
-    assert.ok(cookies.some((c) => /^sbomix_login=; .*Max-Age=0/.test(c)));
+    assert.ok(cookies.some((c) => /^__Host-sbomix_session=[0-9a-f]{64}; HttpOnly; Secure; SameSite=Strict/.test(c)));
+    assert.ok(cookies.some((c) => /^__Host-sbomix_login=; .*Max-Age=0/.test(c)));
     assert.ok(used() && session());
 
-    const again = await confirm({ token: TOKEN, confirm: nonce }, `sbomix_login=${nonce}`);
+    const again = await confirm({ token: TOKEN, confirm: nonce }, `__Host-sbomix_login=${nonce}`);
     assert.strictEqual(again.headers.get('location'), '/login?error=expired', 'one use only');
 });
 

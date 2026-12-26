@@ -2,6 +2,12 @@
 
 Changes to the sbomix CLI, the GitHub Action and the self-hosted API.
 
+## Unreleased
+
+### Fixed
+
+- Self-hosted API: the sign-in cookies have new names that start with `__Host-`, which browsers only take from the API's own host. Everyone has to sign in again once after the update. With `NODE_ENV=development` the names stay as they were.
+
 ## 2.6.1 (2026-12-26)
 
 ### Fixed
