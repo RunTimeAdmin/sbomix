@@ -22,20 +22,20 @@ function parseCookie(cookieHeader, name) {
     return null;
 }
 
-function sessionCookieHeader(token) {
+function sessionCookieHeader(token, maxAge = SESSION_TTL_MS / 1000) {
     const secure = process.env.NODE_ENV !== 'development';
     return [
         `sbomix_session=${token}`,
         'HttpOnly',
         secure ? 'Secure' : null,
         'SameSite=Strict',
-        `Max-Age=${SESSION_TTL_MS / 1000}`,
+        `Max-Age=${maxAge}`,
         'Path=/',
     ].filter(Boolean).join('; ');
 }
 
 function clearCookieHeader() {
-    return 'sbomix_session=; HttpOnly; SameSite=Strict; Max-Age=0; Path=/';
+    return sessionCookieHeader('', 0);
 }
 
 async function createLoginToken(orgId) {

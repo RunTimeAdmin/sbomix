@@ -33,7 +33,8 @@ router.post('/api/v1/login', loginLimiter, async (req, res) => {
         const appUrl   = process.env.APP_URL || 'https://api.sbomix.com';
         const loginUrl = `${appUrl}/auth?token=${token}`;
 
-        await sendEmail({
+        // Not awaited: the answer must not take longer for a registered address.
+        sendEmail({
             to:      email,
             subject: 'Your SBOMix login link',
             html: `
@@ -45,7 +46,7 @@ router.post('/api/v1/login', loginLimiter, async (req, res) => {
   <p style="color:#8b949e;font-size:12px;margin-top:24px">If you didn't request this, you can safely ignore it. Your account has not been accessed.</p>
   <p style="color:#484f58;font-size:11px;margin-top:8px">Link: ${loginUrl}</p>
 </div>`,
-        });
+        }).catch((err) => console.error('[session/login] email:', err.message));
 
         res.json(ok);
     } catch (err) {

@@ -25,6 +25,7 @@ async function sendEmail({ to, subject, html }) {
         method: 'POST',
         headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ from, to, subject, html }),
+        signal: AbortSignal.timeout(10_000),
     });
     if (!r.ok) {
         const body = await r.text();

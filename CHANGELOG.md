@@ -2,6 +2,19 @@
 
 Changes to the sbomix CLI, the GitHub Action and the self-hosted API.
 
+## Unreleased
+
+### Fixed
+
+- GitHub Action: the upload to the API works with `format: cyclonedx`. It needed the SPDX file as well and failed without it. With `format: spdx` the error now says what to change.
+- GitHub Action: the scan result is kept in the runner's own temp folder. It was a fixed file in `/tmp`, so two jobs at once on the same self-hosted machine could read each other's result.
+- Dashboard and `/api/v1/report`: `critical` and `high` count a finding once, even if several apps have the package. They counted it once per app. A finding with a VEX statement `not_affected` is no longer counted.
+- `/api/v1/apps/:name/components`: `max_severity` is the most severe open finding. It was the last one in alphabetical order, so a package with a critical and a low finding was `LOW`.
+- `/api/v1/apps/:name/diff`: `from` and `to` have to be SBOMs of that app.
+- AI explain: when an app has more than 1,000 findings, the most severe ones are sent. It was the least severe ones.
+- Self-hosted API: the dashboard's session only works for changes made from the dashboard itself. A dashboard on another address needs `CORS_ORIGIN`, as before.
+- Self-hosted API: login, sign-up and key recovery don't wait for the mail provider. Calls to it and to GitHub sign-in stop after 10 seconds.
+
 ## 2.6.0 (2026-12-25)
 
 ### Fixed
