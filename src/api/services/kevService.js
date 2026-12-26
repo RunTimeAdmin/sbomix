@@ -32,20 +32,26 @@ async function refreshKEV() {
             ]
         );
 
-        // Flag all matching vulnerabilities across all orgs
+        // Flag all matching vulnerabilities across all orgs. The rows are locked in the order
+        // the inserts use (see upsertVulns), or the two can deadlock.
         await db.query(
-            `UPDATE vulnerabilities v SET kev = TRUE
-             FROM kev_catalog k
-             WHERE (v.cve_id = k.cve_id OR v.osv_id = k.cve_id) AND v.kev = FALSE`
+            `WITH hit AS (
+                 SELECT v.id FROM vulnerabilities v
+                 WHERE v.kev = FALSE
+                   AND EXISTS (SELECT 1 FROM kev_catalog k WHERE k.cve_id = v.cve_id OR k.cve_id = v.osv_id)
+                 ORDER BY v.component_id, v.osv_id
+                 FOR NO KEY UPDATE OF v)
+             UPDATE vulnerabilities v SET kev = TRUE FROM hit WHERE v.id = hit.id`
         );
         // Unflag any that were removed from the catalog (rare)
         await db.query(
-            `UPDATE vulnerabilities v SET kev = FALSE
-             WHERE v.kev = TRUE
-               AND NOT EXISTS (
-                 SELECT 1 FROM kev_catalog k
-                 WHERE k.cve_id = v.cve_id OR k.cve_id = v.osv_id
-               )`
+            `WITH gone AS (
+                 SELECT v.id FROM vulnerabilities v
+                 WHERE v.kev = TRUE
+                   AND NOT EXISTS (SELECT 1 FROM kev_catalog k WHERE k.cve_id = v.cve_id OR k.cve_id = v.osv_id)
+                 ORDER BY v.component_id, v.osv_id
+                 FOR NO KEY UPDATE OF v)
+             UPDATE vulnerabilities v SET kev = FALSE FROM gone WHERE v.id = gone.id`
         );
 
         console.log(`[kev] Synced ${vulns.length} entries`);
@@ -57,12 +63,14 @@ async function refreshKEV() {
 // Called after ingest/osv-enrich to immediately flag new vulns without waiting
 // for the next 24h refresh cycle.
 function applyKEVAfterIngest(orgId) {
-    db.query(
-        `UPDATE vulnerabilities v SET kev = TRUE
-         FROM kev_catalog k
-         WHERE v.org_id = $1
-           AND (v.cve_id = k.cve_id OR v.osv_id = k.cve_id)
-           AND v.kev = FALSE`,
+    return db.query(
+        `WITH hit AS (
+             SELECT v.id FROM vulnerabilities v
+             WHERE v.org_id = $1 AND v.kev = FALSE
+               AND EXISTS (SELECT 1 FROM kev_catalog k WHERE k.cve_id = v.cve_id OR k.cve_id = v.osv_id)
+             ORDER BY v.component_id, v.osv_id
+             FOR NO KEY UPDATE OF v)
+         UPDATE vulnerabilities v SET kev = TRUE FROM hit WHERE v.id = hit.id`,
         [orgId]
     ).catch(err => console.error('[kev:ingest]', err.message));
 }
@@ -74,4 +82,4 @@ function startKEVRefresh() {
     if (_timer.unref) _timer.unref(); // don't block process exit
 }
 
-module.exports = { startKEVRefresh, applyKEVAfterIngest };
+module.exports = { startKEVRefresh, refreshKEV, applyKEVAfterIngest };

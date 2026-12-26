@@ -19,6 +19,13 @@ describe('dedupeComponents', () => {
         assert.equal(out[0].scope, 'required');
     });
 
+    test('an installed package goes before the project\'s own with the same purl', () => {
+        const own = { purl: 'pkg:npm/a@1', properties: [{ name: 'sbomix:localPath', value: 'packages/a' }] };
+        const installed = { purl: 'pkg:npm/a@1' };
+        for (const list of [[own, installed], [installed, own], [own, installed, own]]) assert.deepEqual(dedupeComponents(list), [installed]);
+        assert.deepEqual(dedupeComponents([own, own]), [own]);
+    });
+
     test('drops entries without a string purl, and tolerates a missing list', () => {
         assert.deepEqual(dedupeComponents([{ name: 'x' }, { purl: 42 }, null, { purl: '' }]), []);
         assert.deepEqual(dedupeComponents(undefined), []);

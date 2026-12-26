@@ -269,6 +269,96 @@ test('ingest: repeated purls and repeated advisories are stored once instead of 
     }
 });
 
+test("ingest: an org's own package doesn't share a row with a public one of the same name and version", async (t) => {
+    if (!dbAvailable) return t.skip('Postgres unavailable');
+    const { orgId } = await createTestOrg();
+    await db.query(`UPDATE organizations SET plan = 'team', subscription_status = 'active' WHERE id = $1`, [orgId]);
+    const appsRepo = require('../src/api/repositories/appsRepo');
+    const { executeIngestTx } = require('../src/api/services/ingestService');
+    const { osvEnrichAsync } = require('../src/api/services/postIngestAnalysis');
+    t.mock.method(global, 'fetch', async (url) => ({ ok: true, json: async () => (String(url).endsWith('/querybatch')
+        ? { results: [{ vulns: [{ id: 'GHSA-public-1' }] }] }
+        : { id: 'GHSA-public-1', severity: [{ type: 'CVSS_V3', score: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H' }] }) }));
+
+    const purl = 'pkg:npm/utils@1.0.0';
+    const installed = { type: 'library', name: 'utils', version: '1.0.0', purl, licenses: [{ license: { id: 'MIT' } }] };
+    const own = { ...installed, licenses: [{ license: { name: 'UNLICENSED' } }], properties: [{ name: 'sbomix:localPath', value: 'packages/utils' }] };
+    const push = async (app, components, vulnerabilities = []) => {
+        const cyclonedx = { bomFormat: 'CycloneDX', specVersion: '1.6', version: 1, components, vulnerabilities };
+        const client = await db.pool.connect();
+        try {
+            await client.query('BEGIN');
+            const { sbomId, purlToCompId, appId } = await executeIngestTx(client, orgId, app, { version: '1', cyclonedx, stats: {} });
+            await client.query('COMMIT');
+            await osvEnrichAsync(orgId, components, purlToCompId, sbomId);
+            const vulns = await appsRepo.getVulns(db, orgId, appId, { limit: 10, offset: 0 });
+            const { rows: [counts] } = await db.query('SELECT component_count, vulnerability_count, critical_count FROM app_latest_sboms WHERE app_id = $1', [appId]);
+            return [vulns.map((v) => v.osv_id), ...Object.values(counts)];
+        } catch (e) {
+            await client.query('ROLLBACK');
+            throw e;
+        } finally {
+            client.release();
+        }
+    };
+    const rows = async () => (await db.query('SELECT purl, license, is_own FROM components WHERE org_id = $1 ORDER BY is_own', [orgId])).rows;
+
+    for (const round of [1, 2]) {
+        assert.deepStrictEqual(await push('uses-public', [installed]), [['GHSA-public-1'], 1, 1, 1], `round ${round}`);
+        assert.deepStrictEqual(await push('has-own', [own]), [[], 1, 0, 0], `round ${round}`);
+        assert.deepStrictEqual(await rows(), [{ purl, license: 'MIT', is_own: false }, { purl, license: 'UNLICENSED', is_own: true }]);
+    }
+    // One app with both, in either order, has the public one.
+    assert.deepStrictEqual(await push('has-both', [own, installed]), [['GHSA-public-1'], 1, 1, 1]);
+    assert.deepStrictEqual(await push('has-both', [installed, own]), [['GHSA-public-1'], 1, 1, 1]);
+
+    const found = await appsRepo.searchByCveOrOsv(db, orgId, 'GHSA-public-1', { limit: 10, offset: 0 });
+    assert.deepStrictEqual(found.map((f) => f.app).sort(), ['has-both', 'uses-public']);
+});
+
+test('ingest: OSV results and KEV flags of several SBOMs with the same packages are stored at the same time', async (t) => {
+    if (!dbAvailable) return t.skip('Postgres unavailable');
+    const { orgId } = await createTestOrg();
+    const { refreshKEV, applyKEVAfterIngest } = require('../src/api/services/kevService');
+    const { osvEnrichAsync } = require('../src/api/services/postIngestAnalysis');
+    t.mock.method(global, 'fetch', async (url, init) => ({ ok: true, json: async () => {
+        if (String(url).includes('cisa-kev')) return { data: { vulnerabilities: [{ cveID: 'GHSA-parallel-1' }] } };
+        if (String(url).endsWith('/querybatch')) return { results: JSON.parse(init.body).queries.map(() => ({ vulns: [{ id: 'GHSA-parallel-1' }, { id: 'GHSA-parallel-2' }] })) };
+        return { id: String(url).split('/').pop(), severity: [{ type: 'CVSS_V3', score: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H' }] };
+    } }));
+
+    const components = Array.from({ length: 400 }, (_, i) => ({ name: `p${i}`, version: '1.0.0', purl: `pkg:npm/p${i}@1.0.0` }));
+    const { rows } = await db.query(
+        `INSERT INTO components (org_id, purl, name, version, ecosystem)
+         SELECT $1, t.purl, t.purl, '1.0.0', 'npm' FROM UNNEST($2::text[]) AS t(purl) RETURNING purl, id`,
+        [orgId, components.map((c) => c.purl)]);
+    const ids = new Map(rows.map((r) => [r.purl, r.id]));
+    const { rows: [{ id: sbomId }] } = await db.query(
+        `WITH app AS (INSERT INTO applications (org_id, name) VALUES ($1, 'parallel') RETURNING id)
+         INSERT INTO sboms (app_id, org_id, version, cyclonedx) SELECT id, $1, '1', '{}' FROM app RETURNING id`, [orgId]);
+
+    const logged = t.mock.method(console, 'error', () => {}).mock;   // all a failed KEV update does
+    const hadKey = process.env.KATZILLA_API_KEY;
+    process.env.KATZILLA_API_KEY = 'made-up';
+    try {
+        for (let round = 0; round < 6; round++) {
+            // GHSA-parallel-1 has to get its flag, and GHSA-parallel-2 to lose it.
+            await db.query(`UPDATE vulnerabilities SET kev = (osv_id = 'GHSA-parallel-2') WHERE org_id = $1`, [orgId]);
+            const results = await Promise.allSettled([
+                ...Array.from({ length: 6 }, (_, i) => osvEnrichAsync(orgId, i % 2 ? components : components.toReversed(), ids, sbomId)),
+                applyKEVAfterIngest(orgId), refreshKEV(), applyKEVAfterIngest(orgId),
+            ]);
+            assert.deepStrictEqual([...results.filter((r) => r.reason).map((r) => r.reason.message), ...logged.calls.map((c) => c.arguments.join(' '))], [], `round ${round}`);
+        }
+        await refreshKEV();
+        const { rows: counts } = await db.query('SELECT osv_id, kev, COUNT(*)::int AS n FROM vulnerabilities WHERE org_id = $1 GROUP BY 1, 2 ORDER BY 1', [orgId]);
+        assert.deepStrictEqual(counts, [{ osv_id: 'GHSA-parallel-1', kev: true, n: 400 }, { osv_id: 'GHSA-parallel-2', kev: false, n: 400 }]);
+    } finally {
+        if (hadKey === undefined) delete process.env.KATZILLA_API_KEY; else process.env.KATZILLA_API_KEY = hadKey;
+        await db.query(`DELETE FROM kev_catalog WHERE cve_id = 'GHSA-parallel-1'`);
+    }
+});
+
 test('ingest: a row stored without a severity gets one from OSV, and a push without ratings keeps it', async (t) => {
     if (!dbAvailable) return t.skip('Postgres unavailable');
     const { orgId } = await createTestOrg();

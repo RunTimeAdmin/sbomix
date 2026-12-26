@@ -2,7 +2,7 @@
 
 const orgsRepo = require('../repositories/orgsRepo');
 const { PLAN_LIMITS, resolveEffectivePlan } = require('../plans');
-const { text, LINK, QUERY } = require('../../component');
+const { text, isLocal, LINK, QUERY } = require('../../component');
 const { reportable, serverName, programName, packageVersion } = require('../../parsers/agentic');
 
 class PlanLimitError extends Error {}
@@ -40,12 +40,13 @@ async function enforcePlanLimits(client, orgId, appName) {
 // One row per purl. Postgres rejects an INSERT ... ON CONFLICT DO UPDATE that
 // touches the same row twice in one statement (SQLSTATE 21000), and SBOMs from
 // other tools often repeat a purl (monorepos list it once per path). First wins,
-// like the CLI's own dedupe.
+// but one that is installed goes before the project's own, like in the CLI.
 function dedupeComponents(cdxComponents) {
     const byPurl = new Map();
     for (const c of cdxComponents || []) {
-        if (typeof c?.purl !== 'string' || !c.purl || byPurl.has(c.purl)) continue;
-        byPurl.set(c.purl, c);
+        if (typeof c?.purl !== 'string' || !c.purl) continue;
+        const first = byPurl.get(c.purl);
+        if (!first || (isLocal(first) && !isLocal(c))) byPurl.set(c.purl, c);
     }
     return [...byPurl.values()];
 }
@@ -238,14 +239,14 @@ async function executeIngestTx(client, orgId, appName, { version, commit, branch
         c.licenses?.[0]?.license?.id || c.licenses?.[0]?.license?.name || c.licenses?.[0]?.expression || null);
 
     const { rows: compRows } = await client.query(
-        `INSERT INTO components (org_id, purl, name, version, ecosystem, license)
-         SELECT $1, t.purl, t.name, t.version, t.ecosystem, t.license
-         FROM UNNEST($2::text[], $3::text[], $4::text[], $5::text[], $6::text[])
-              AS t(purl, name, version, ecosystem, license)
-         ON CONFLICT (org_id, purl) DO UPDATE
+        `INSERT INTO components (org_id, purl, name, version, ecosystem, license, is_own)
+         SELECT $1, t.purl, t.name, t.version, t.ecosystem, t.license, t.is_own
+         FROM UNNEST($2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::boolean[])
+              AS t(purl, name, version, ecosystem, license, is_own)
+         ON CONFLICT (org_id, purl, is_own) DO UPDATE
            SET license = COALESCE(EXCLUDED.license, components.license)
          RETURNING purl, id`,
-        [orgId, purls, names, versions, ecosystems, licenses]
+        [orgId, purls, names, versions, ecosystems, licenses, components.map(isLocal)]
     );
 
     const purlToCompId = new Map(compRows.map(r => [r.purl, r.id]));
@@ -273,6 +274,7 @@ async function executeIngestTx(client, orgId, appName, { version, commit, branch
              SELECT t.comp_id, $1, t.osv_id, t.cve_id, t.severity, t.cvss_score, NULL, t.title
              FROM UNNEST($2::uuid[], $3::text[], $4::text[], $5::text[], $6::numeric[], $7::text[])
                   AS t(comp_id, osv_id, cve_id, severity, cvss_score, title)
+             ORDER BY t.comp_id, t.osv_id
              ON CONFLICT (component_id, osv_id) DO UPDATE
                SET cve_id       = COALESCE(EXCLUDED.cve_id, vulnerabilities.cve_id),
                    title        = COALESCE(EXCLUDED.title, vulnerabilities.title),
