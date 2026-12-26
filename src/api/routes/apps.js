@@ -170,8 +170,8 @@ router.get('/api/v1/apps/:name/diff', requireScope('sbom:read'), async (req, res
             sbomsRepo.getComponents(db, toId,   req.org.id),
             sbomsRepo.getVulns(db, fromId, req.org.id),
             sbomsRepo.getVulns(db, toId,   req.org.id),
-            sbomsRepo.getMeta(db, fromId, req.org.id),
-            sbomsRepo.getMeta(db, toId,   req.org.id),
+            sbomsRepo.getMeta(db, fromId, req.org.id, app.id),
+            sbomsRepo.getMeta(db, toId,   req.org.id, app.id),
         ]);
 
         if (!fromMeta || !toMeta) return res.status(404).json({ error: 'SBOM not found' });

@@ -8,10 +8,10 @@ async function getRecentTwo(db, appId) {
     return rows;
 }
 
-async function getMeta(db, sbomId, orgId) {
+async function getMeta(db, sbomId, orgId, appId) {
     const { rows } = await db.query(
-        `SELECT id, version, created_at FROM sboms WHERE id = $1 AND org_id = $2`,
-        [sbomId, orgId]
+        `SELECT id, version, created_at FROM sboms WHERE id = $1 AND org_id = $2 AND app_id = $3`,
+        [sbomId, orgId, appId]
     );
     return rows[0] || null;
 }

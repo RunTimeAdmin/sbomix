@@ -34,3 +34,12 @@ for (const page of pages) {
         }
     });
 }
+
+test('docs.html: the CSP allows exactly the pinned files, not the whole CDN', () => {
+    const urls   = externalAssets(fs.readFileSync(path.join(PAGES, 'docs.html'), 'utf8')).map(({ url }) => url);
+    const router = require('../src/api/routes/staticPages');
+    const layer  = router.stack.find((l) => l.route?.path === '/docs');
+    let csp;
+    layer.route.stack[0].handle({}, { setHeader: (_name, value) => { csp = value; }, sendFile() {} });
+    assert.deepStrictEqual((csp.match(/https?:[^\s;]+/g) || []).sort(), urls.sort());
+});

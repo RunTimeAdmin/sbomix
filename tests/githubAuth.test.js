@@ -28,6 +28,7 @@ before(async () => {
     global.fetch = async (url, init) => {
         const u = String(url);
         if (u.startsWith(base)) return realFetch(url, init);
+        if (!(init.signal instanceof AbortSignal)) throw new Error(`no deadline on ${u}`);
         if (u === 'https://github.com/login/oauth/access_token') {
             return Response.json({ access_token: 'gho_test' });
         }

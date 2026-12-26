@@ -31,6 +31,21 @@ function maybeUpdateLastUsed(keyHash) {
         .catch(() => {});
 }
 
+// SameSite=Strict still sends the session cookie from any other host under the
+// same domain, or another port. So a change made with it must come from our own
+// page. Browsers say where a request comes from; one that says nothing isn't a
+// browser, and has no cookie it didn't put there itself.
+function fromOwnPage(req) {
+    if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return true;
+    const site   = req.headers['sec-fetch-site'];
+    const origin = req.headers.origin;
+    if (origin && origin === process.env.CORS_ORIGIN) return true;
+    if (site) return site === 'same-origin' || site === 'none';
+    if (!origin) return true;
+    // Older browsers, and pages served without TLS.
+    try { return new URL(origin).host === req.headers.host; } catch { return false; }
+}
+
 function requireScope(scope) {
     return async (req, res, next) => {
         try {
@@ -97,6 +112,9 @@ function requireScope(scope) {
             const { validateSessionWithOrg } = require('../services/sessionService');
             const org = await validateSessionWithOrg(req.headers.cookie);
             if (org) {
+                if (!fromOwnPage(req)) {
+                    return res.status(403).json({ error: 'This request did not come from the dashboard' });
+                }
                 req.org    = org;
                 req.scopes = ['org:admin'];
                 return next();

@@ -64,6 +64,7 @@ router.get('/auth/github/callback', pageLimiter, async (req, res) => {
             method:  'POST',
             headers: { 'Accept': 'application/json', 'Content-Type': 'application/json' },
             body:    JSON.stringify({ client_id: CLIENT_ID, client_secret: CLIENT_SECRET, code, redirect_uri: CALLBACK_URL }),
+            signal:  AbortSignal.timeout(10_000),
         });
         const tokenData = await tokenRes.json();
         if (!tokenData.access_token) {
@@ -79,8 +80,8 @@ router.get('/auth/github/callback', pageLimiter, async (req, res) => {
 
         // Fetch profile and emails in parallel
         const [userRes, emailsRes] = await Promise.all([
-            fetch('https://api.github.com/user',        { headers: ghHeaders }),
-            fetch('https://api.github.com/user/emails', { headers: ghHeaders }),
+            fetch('https://api.github.com/user',        { headers: ghHeaders, signal: AbortSignal.timeout(10_000) }),
+            fetch('https://api.github.com/user/emails', { headers: ghHeaders, signal: AbortSignal.timeout(10_000) }),
         ]);
         const [ghUser, ghEmails] = await Promise.all([userRes.json(), emailsRes.json()]);
 

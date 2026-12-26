@@ -1194,3 +1194,83 @@ test('key expiry: responses carry SBOMix-Key-Expires, "never" for keys without a
         server.close();
     }
 });
+
+// Three apps with the same two packages: one critical and one low finding on the
+// first, one high on the second.
+async function sharedFindings() {
+    const { orgId, apiKey } = await createTestOrg();
+    await db.query(`UPDATE organizations SET plan = 'team', subscription_status = 'active' WHERE id = $1`, [orgId]);
+    const { executeIngestTx } = require('../src/api/services/ingestService');
+    const [shared, other] = ['pkg:npm/shared@1.0.0', 'pkg:npm/other@1.0.0'];
+    const sboms = [];
+    for (const app of ['one', 'two', 'three']) {
+        const { sbomId } = await db.tx((c) => executeIngestTx(c, orgId, app, { version: '1', cyclonedx: {
+            ...EMPTY_CDX,
+            components: [
+                { type: 'library', name: 'shared', version: '1.0.0', purl: shared },
+                { type: 'library', name: 'other',  version: '1.0.0', purl: other },
+            ],
+            vulnerabilities: [
+                { id: 'GHSA-low',  ratings: [{ severity: 'low' }],      affects: [{ ref: shared }] },
+                { id: 'GHSA-crit', ratings: [{ severity: 'critical' }], affects: [{ ref: shared }] },
+                { id: 'GHSA-high', ratings: [{ severity: 'high' }],     affects: [{ ref: other }] },
+            ] } }));
+        sboms.push(sbomId);
+    }
+    const notAffected = (osvId) => db.query(
+        `INSERT INTO vex_statements (org_id, component_id, osv_id, status, justification)
+         SELECT $1, id, $2, 'not_affected', 'vulnerable_code_not_present' FROM components WHERE org_id = $1 AND purl = $3`,
+        [orgId, osvId, shared]);
+    return { orgId, apiKey, sboms, notAffected };
+}
+
+test('report: a finding shared by three apps counts once, one marked not affected not at all', async (t) => {
+    if (!dbAvailable) return t.skip('Postgres unavailable');
+    const { apiKey, notAffected } = await sharedFindings();
+    const { server, base } = await routeServer(require('../src/api/routes/apps'));
+    const summary = async () => (await getJson(base, apiKey, '/api/v1/report')).body.summary;
+    try {
+        const all = { total_apps: '3', unique_components: '2', total_vulnerabilities: '3', critical: '1', high: '1' };
+        assert.deepStrictEqual(await summary(), all);
+        await notAffected('GHSA-crit');
+        assert.deepStrictEqual(await summary(), { ...all, total_vulnerabilities: '2', critical: '0' });
+    } finally {
+        server.close();
+    }
+});
+
+test('components: max_severity is the worst open finding; AI explain gets the worst first', async (t) => {
+    if (!dbAvailable) return t.skip('Postgres unavailable');
+    const { orgId, apiKey, notAffected } = await sharedFindings();
+    const { server, base } = await routeServer(require('../src/api/routes/apps'));
+    const appsRepo = require('../src/api/repositories/appsRepo');
+    const worst = async () => Object.fromEntries((await getJson(base, apiKey, '/api/v1/apps/one/components')).body.components
+        .map((c) => [c.name, c.max_severity]));
+    try {
+        assert.deepStrictEqual(await worst(), { shared: 'CRITICAL', other: 'HIGH' });
+        const { id } = await appsRepo.findByName(db, orgId, 'one');
+        assert.deepStrictEqual((await appsRepo.getVulnsForExplain(db, orgId, id)).map((v) => v.severity), ['CRITICAL', 'HIGH', 'LOW']);
+
+        await notAffected('GHSA-crit');
+        assert.deepStrictEqual(await worst(), { shared: 'LOW', other: 'HIGH' });
+        await notAffected('GHSA-low');
+        assert.deepStrictEqual(await worst(), { shared: null, other: 'HIGH' });
+    } finally {
+        server.close();
+    }
+});
+
+test('diff: from and to must be SBOMs of the app in the URL', async (t) => {
+    if (!dbAvailable) return t.skip('Postgres unavailable');
+    const { apiKey, sboms: [one, two, three] } = await sharedFindings();
+    const { server, base } = await routeServer(require('../src/api/routes/apps'));
+    const diff = async (from, to) => (await getJson(base, apiKey, `/api/v1/apps/one/diff?from=${from}&to=${to}`)).status;
+    try {
+        assert.strictEqual(await diff(one, one), 200);
+        assert.strictEqual(await diff(one, two), 404);
+        assert.strictEqual(await diff(two, one), 404);
+        assert.strictEqual(await diff(two, three), 404);
+    } finally {
+        server.close();
+    }
+});

@@ -50,9 +50,12 @@ router.use('/js', express.static(path.join(PAGES, 'js'), { index: false, redirec
 router.get('/register',  (_req, res) => res.sendFile(path.join(PAGES, 'register.html')));
 router.get('/terms',     (_req, res) => res.sendFile(path.join(PAGES, 'terms.html')));
 router.get('/privacy',   (_req, res) => res.sendFile(path.join(PAGES, 'privacy.html')));
+// The same two files docs.html pins by hash, and nothing else from that CDN.
+const SWAGGER = 'https://unpkg.com/swagger-ui-dist@5.36.0';
 router.get('/docs', (_req, res) => {
     res.setHeader('Content-Security-Policy',
-        "default-src 'self'; script-src 'self' https://unpkg.com; style-src 'self' 'unsafe-inline' https://unpkg.com; connect-src 'self' https://unpkg.com; img-src 'self' data:; font-src 'self' https://unpkg.com; object-src 'none'; frame-src 'none';"
+        `default-src 'self'; script-src 'self' ${SWAGGER}/swagger-ui-bundle.js; style-src 'self' 'unsafe-inline' ${SWAGGER}/swagger-ui.css; ` +
+        "connect-src 'self'; img-src 'self' data:; font-src 'self'; object-src 'none'; frame-src 'none'"
     );
     res.sendFile(path.join(PAGES, 'docs.html'));
 });

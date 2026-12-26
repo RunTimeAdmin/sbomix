@@ -194,7 +194,8 @@ router.post('/api/v1/register', registerLimiter, async (req, res) => {
         await orgsRepo.upsertEmailVerification(db, cleanEmail, cleanOrgName, hashApiKey(token), expiresAt);
 
         const verifyUrl = `${APP_URL}/verify?token=${token}`;
-        await sendEmail({
+        // Not awaited: the answer must not take longer for a new address.
+        sendEmail({
             to: cleanEmail,
             subject: 'Verify your SBOMix email',
             html: `
@@ -206,7 +207,7 @@ router.post('/api/v1/register', registerLimiter, async (req, res) => {
 <div style="background:#161b22;border:1px solid #30363d;border-radius:6px;padding:12px;font-family:monospace;font-size:11px;word-break:break-all;color:#58a6ff">${verifyUrl}</div>
 <p style="margin-top:28px;color:#8b949e;font-size:12px">If you didn't sign up for SBOMix, you can safely ignore this email.</p>
 </body></html>`,
-        });
+        }).catch((err) => console.error('[register] email:', err.message));
 
         res.json({ message: 'Check your email for a verification link.' });
     } catch (err) {
@@ -235,7 +236,8 @@ router.post('/api/v1/resend-key', resendKeyLimiter, async (req, res) => {
             const token    = await createLoginToken(org.id);
             const loginUrl = `${APP_URL}/auth?token=${token}`;
 
-            await sendEmail({
+            // Not awaited: the answer must not take longer for a registered address.
+            sendEmail({
                 to: cleanEmail,
                 subject: 'Sign in to SBOMix to get a new API key',
                 html: `
@@ -246,7 +248,7 @@ router.post('/api/v1/resend-key', resendKeyLimiter, async (req, res) => {
 <p style="color:#8b949e;font-size:13px">If you didn't ask for this, ignore it. Nothing has changed on your account, and your existing keys still work.</p>
 <p style="color:#484f58;font-size:11px;margin-top:8px">Link: ${loginUrl}</p>
 </body></html>`,
-            });
+            }).catch((err) => console.error('[resend-key] email:', err.message));
         }
 
         res.json({ message: 'If that email is registered, a sign-in link is on its way (valid 15 minutes).' });
