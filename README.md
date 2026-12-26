@@ -196,7 +196,7 @@ Syft and Trivy run via Docker in this benchmark, adding ~3–5s of startup overh
 ## Features
 
 ### SBOM Generation
-Produces fully-spec-compliant CycloneDX 1.6 and SPDX 2.3 with all CISA 2025 minimum elements: component name, version, supplier, purl, cryptographic hashes, license identifiers, dependency relationships, author, timestamp, and tool metadata.
+Produces CycloneDX 1.6 and SPDX 2.3 files that validate against the official schemas, with all CISA 2025 minimum elements: component name, version, supplier, purl, cryptographic hashes, license identifiers, dependency relationships, author, timestamp, and tool metadata.
 
 The CycloneDX file also says whether its package list is complete (`compositions`). It is `incomplete` when a package has version `unknown`, when a lock file was skipped, and for `requirements.txt` and `pom.xml`, which name only direct dependencies.
 

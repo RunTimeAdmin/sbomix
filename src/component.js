@@ -70,6 +70,25 @@ function parseIntegritySRI(integrity) {
     });
 }
 
+const DIGEST_BYTES = { 'MD5': 16, 'SHA-1': 20, 'SHA-256': 32, 'SHA-384': 48, 'SHA-512': 64 };
+
+/**
+ * The hashes as both SBOM formats want them: in hex. npm, Go and NuGet lock files have them in
+ * base64. One with the wrong length for its algorithm is left out.
+ *
+ * @param {Array<{alg,content}>} [hashes]
+ * @returns {Array<{alg,content}>}
+ */
+function hexHashes(hashes = []) {
+    return hashes.flatMap(({ alg, content }) => {
+        if (typeof content !== 'string') return [];
+        const length = DIGEST_BYTES[alg] * 2;
+        const isHex  = content.length === length && /^[0-9a-f]+$/i.test(content);
+        const hex    = isHex ? content.toLowerCase() : Buffer.from(content, 'base64').toString('hex');
+        return hex.length === length ? [{ alg, content: hex }] : [];
+    });
+}
+
 /**
  * Create a normalised component object.
  *
@@ -121,4 +140,4 @@ const isLocal = (comp) => Array.isArray(comp?.properties) && comp.properties.som
 // it counts as not checked, so the scan doesn't look complete.
 const unreadPart = (ecosystem) => createComponent({ name: UNKNOWN, version: UNKNOWN, ecosystem });
 
-module.exports = { createComponent, unreadPart, isLocal, makePurl, parseIntegritySRI, UNKNOWN, EXACT };
+module.exports = { createComponent, unreadPart, isLocal, makePurl, parseIntegritySRI, hexHashes, UNKNOWN, EXACT };

@@ -189,7 +189,7 @@ async function executeIngestTx(client, orgId, appName, { version, commit, branch
     const versions   = components.map(c => c.version);
     const ecosystems = components.map(c => c.purl.split(':')[1]?.split('/')[0] ?? 'unknown');
     const licenses   = components.map(c =>
-        c.licenses?.[0]?.license?.id || c.licenses?.[0]?.license?.name || null);
+        c.licenses?.[0]?.license?.id || c.licenses?.[0]?.license?.name || c.licenses?.[0]?.expression || null);
 
     const { rows: compRows } = await client.query(
         `INSERT INTO components (org_id, purl, name, version, ecosystem, license)

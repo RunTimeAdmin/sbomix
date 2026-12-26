@@ -63,7 +63,7 @@ test('one package-lock.json with the same package in two places', async () => {
             'node_modules/a': { version: '1.0.0', dev: true, dependencies: { shared: '^1.0.0' } },
             'node_modules/a/node_modules/shared': { version: '1.0.0', dev: true },
             'node_modules/b': { version: '1.0.0', dependencies: { shared: '^1.0.0' } },
-            'node_modules/b/node_modules/shared': { version: '1.0.0', license: 'MIT', integrity: 'sha512-AAAA' },
+            'node_modules/b/node_modules/shared': { version: '1.0.0', license: 'MIT', integrity: `sha512-${'A'.repeat(86)}==` },
             'node_modules/shared': { version: '2.0.0' },
         },
     });

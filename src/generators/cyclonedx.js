@@ -10,7 +10,10 @@
  */
 
 const crypto = require('crypto');
-const { UNKNOWN } = require('../component');
+const { UNKNOWN, hexHashes } = require('../component');
+
+// The ids that CycloneDX 1.6 allows, by lower case name
+const LICENSE_IDS = new Map(require('./spdxLicenseIds.json').map((id) => [id.toLowerCase(), id]));
 
 // Default to 1.6 for downstream ingestion safety — 1.6 already carries the full
 // ML-BOM (modelCard) capability. 1.7 is an explicit opt-in via meta.specVersion.
@@ -128,13 +131,11 @@ function cdxComponent(comp) {
     if (comp.homepage)    c.externalReferences = [{ type: 'website', url: comp.homepage }];
     if (comp.properties)  c.properties = comp.properties;
 
-    if (comp.licenses && comp.licenses.length > 0) {
-        c.licenses = comp.licenses.map((l) => ({ license: { id: l } }));
-    }
+    const licenses = buildLicenses(comp.licenses);
+    if (licenses.length > 0) c.licenses = licenses;
 
-    if (comp.hashes && comp.hashes.length > 0) {
-        c.hashes = comp.hashes.map((h) => ({ alg: h.alg, content: h.content }));
-    }
+    const hashes = hexHashes(comp.hashes);
+    if (hashes.length > 0) c.hashes = hashes;
 
     if (comp.scope && comp.scope !== 'required') {
         c.scope = comp.scope === 'dev' ? 'excluded' : 'optional';
@@ -155,6 +156,18 @@ function cdxComponent(comp) {
     }
 
     return c;
+}
+
+// CycloneDX takes a known SPDX id, one expression ("MIT OR Apache-2.0"), or a name for the rest.
+function buildLicenses(licenses = []) {
+    const texts = licenses.filter((l) => typeof l === 'string');
+    return texts.map((text) => {
+        const id = LICENSE_IDS.get(text.toLowerCase());
+        if (id) return { license: { id } };
+        const isExpression = text.replace(/[()]/g, ' ').split(/\s(?:AND|OR|WITH)\s/)
+            .every((part) => LICENSE_IDS.has(part.trim().toLowerCase().replace(/\+$/, '')));
+        return isExpression && texts.length === 1 ? { expression: text } : { license: { name: text } };
+    });
 }
 
 // Map a model architecture class to a CycloneDX modelArchitecture descriptor.
@@ -209,18 +222,18 @@ function buildModelCard(comp) {
     if (arch) modelParameters.modelArchitecture = arch;
 
     // Datasets are declared as standalone type:"data" components in the flat
-    // components array; the modelCard references them by matching bom-ref so a
+    // components array; the modelCard references them by their bom-ref so a
     // scanner finds them at the top level (no duplicated metadata). Pillar 2.
     const datasets = (m.datasets || [])
         .map((ds) => (typeof ds === 'string' ? ds : ds?.name))
         .filter(Boolean)
-        .map((id) => ({ 'bom-ref': datasetBomRef(id) }));
+        .map((id) => ({ ref: datasetBomRef(id) }));
     if (datasets.length) modelParameters.datasets = datasets;
 
     // inputs/outputs are determinable for text tasks
     if (task && TEXT_TASKS.has(task)) {
-        modelParameters.inputs  = [{ format: 'string', description: 'Input text' }];
-        modelParameters.outputs = [{ format: 'string', description: 'Generated text' }];
+        modelParameters.inputs  = [{ format: 'string' }];
+        modelParameters.outputs = [{ format: 'string' }];
     }
 
     const card = {};
@@ -354,7 +367,7 @@ function buildVulnerabilities(components) {
 
             const cveAlias = v.aliases?.find((a) => a.startsWith('CVE-')) || null;
             const entry    = {
-                'bom-ref': `vuln-${v.id}`,
+                'bom-ref': `vuln-${v.id}-${comp.purl}`,
                 id:         v.id,
                 source:     { name: 'OSV', url: v.url },
                 affects:    [{ ref: comp.purl }],

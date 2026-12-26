@@ -169,18 +169,18 @@ test('generator defaults to CycloneDX 1.6, with 1.7 as explicit opt-in', () => {
     assert.ok(optIn['$schema'].includes('bom-1.7.schema.json'));
 });
 
-test('model component gets a rich modelCard; datasets linked by bom-ref', () => {
+test('model component gets a rich modelCard; datasets linked by ref', () => {
     const res = finalizeAIResult(detectAILocal(root, []));
     const cdx = generateCycloneDX(res.components, { name: 'app', version: '1.0' });
     const model = cdx.components.find(c => c.type === 'machine-learning-model' && c.modelCard?.modelParameters?.architectureFamily);
     const mp = model.modelCard.modelParameters;
     assert.strictEqual(mp.architectureFamily, 'Transformer');
     assert.strictEqual(mp.modelArchitecture, 'Decoder-only LLM');   // LlamaForCausalLM
-    // modelCard references datasets by bom-ref only (no buried metadata)
-    assert.ok(Array.isArray(mp.datasets) && mp.datasets[0]['bom-ref']);
+    // modelCard references datasets by ref only (no buried metadata)
+    assert.ok(Array.isArray(mp.datasets) && mp.datasets[0].ref);
     assert.ok(!mp.datasets[0].contents, 'detail lives on the standalone component, not the card');
-    // The bom-ref resolves to a standalone type:"data" component in the flat array
-    const ref = mp.datasets[0]['bom-ref'];
+    // The ref resolves to a standalone type:"data" component in the flat array
+    const ref = mp.datasets[0].ref;
     const standalone = cdx.components.find(c => c['bom-ref'] === ref);
     assert.strictEqual(standalone.type, 'data');
     assert.ok(standalone.data[0].contents.url.includes('huggingface.co/datasets/'));
@@ -241,9 +241,9 @@ test('standalone dataset component carries governance derived from the namespace
         aiMetadata: { role: 'dataset', source: 'huggingface' },
     };
     const cdx = generateCycloneDX([model, dataset], { name: 'app', version: '1.0' });
-    // modelCard references by bom-ref; governance lives on the standalone data component
+    // modelCard references by ref; governance lives on the standalone data component
     const ref = cdx.components.find(c => c.type === 'machine-learning-model')
-        .modelCard.modelParameters.datasets[0]['bom-ref'];
+        .modelCard.modelParameters.datasets[0].ref;
     assert.strictEqual(ref, 'pkg:huggingface/dataset/allenai/c4@unknown');
     const ds = cdx.components.find(c => c['bom-ref'] === ref);
     assert.strictEqual(ds.data[0].contents.url, 'https://huggingface.co/datasets/allenai/c4');
