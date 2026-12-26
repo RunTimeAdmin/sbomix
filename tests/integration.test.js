@@ -316,13 +316,16 @@ test("ingest: an org's own package doesn't share a row with a public one of the 
     assert.deepStrictEqual(found.map((f) => f.app).sort(), ['has-both', 'uses-public']);
 });
 
-test('ingest: OSV results of several SBOMs with the same packages are stored at the same time', async (t) => {
+test('ingest: OSV results and KEV flags of several SBOMs with the same packages are stored at the same time', async (t) => {
     if (!dbAvailable) return t.skip('Postgres unavailable');
     const { orgId } = await createTestOrg();
+    const { refreshKEV, applyKEVAfterIngest } = require('../src/api/services/kevService');
     const { osvEnrichAsync } = require('../src/api/services/postIngestAnalysis');
-    t.mock.method(global, 'fetch', async (url, init) => ({ ok: true, json: async () => (String(url).endsWith('/querybatch')
-        ? { results: JSON.parse(init.body).queries.map(() => ({ vulns: [{ id: 'GHSA-parallel-1' }, { id: 'GHSA-parallel-2' }] })) }
-        : { id: String(url).split('/').pop(), severity: [{ type: 'CVSS_V3', score: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H' }] }) }));
+    t.mock.method(global, 'fetch', async (url, init) => ({ ok: true, json: async () => {
+        if (String(url).includes('cisa-kev')) return { data: { vulnerabilities: [{ cveID: 'GHSA-parallel-1' }] } };
+        if (String(url).endsWith('/querybatch')) return { results: JSON.parse(init.body).queries.map(() => ({ vulns: [{ id: 'GHSA-parallel-1' }, { id: 'GHSA-parallel-2' }] })) };
+        return { id: String(url).split('/').pop(), severity: [{ type: 'CVSS_V3', score: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H' }] };
+    } }));
 
     const components = Array.from({ length: 400 }, (_, i) => ({ name: `p${i}`, version: '1.0.0', purl: `pkg:npm/p${i}@1.0.0` }));
     const { rows } = await db.query(
@@ -334,12 +337,26 @@ test('ingest: OSV results of several SBOMs with the same packages are stored at 
         `WITH app AS (INSERT INTO applications (org_id, name) VALUES ($1, 'parallel') RETURNING id)
          INSERT INTO sboms (app_id, org_id, version, cyclonedx) SELECT id, $1, '1', '{}' FROM app RETURNING id`, [orgId]);
 
-    for (let round = 0; round < 3; round++) {
-        const runs = Array.from({ length: 8 }, (_, i) => osvEnrichAsync(orgId, i % 2 ? components : components.toReversed(), ids, sbomId));
-        assert.deepStrictEqual((await Promise.allSettled(runs)).filter((r) => r.reason).map((r) => r.reason.message), []);
+    const logged = t.mock.method(console, 'error', () => {}).mock;   // all a failed KEV update does
+    const hadKey = process.env.KATZILLA_API_KEY;
+    process.env.KATZILLA_API_KEY = 'made-up';
+    try {
+        for (let round = 0; round < 6; round++) {
+            // GHSA-parallel-1 has to get its flag, and GHSA-parallel-2 to lose it.
+            await db.query(`UPDATE vulnerabilities SET kev = (osv_id = 'GHSA-parallel-2') WHERE org_id = $1`, [orgId]);
+            const results = await Promise.allSettled([
+                ...Array.from({ length: 6 }, (_, i) => osvEnrichAsync(orgId, i % 2 ? components : components.toReversed(), ids, sbomId)),
+                applyKEVAfterIngest(orgId), refreshKEV(), applyKEVAfterIngest(orgId),
+            ]);
+            assert.deepStrictEqual([...results.filter((r) => r.reason).map((r) => r.reason.message), ...logged.calls.map((c) => c.arguments.join(' '))], [], `round ${round}`);
+        }
+        await refreshKEV();
+        const { rows: counts } = await db.query('SELECT osv_id, kev, COUNT(*)::int AS n FROM vulnerabilities WHERE org_id = $1 GROUP BY 1, 2 ORDER BY 1', [orgId]);
+        assert.deepStrictEqual(counts, [{ osv_id: 'GHSA-parallel-1', kev: true, n: 400 }, { osv_id: 'GHSA-parallel-2', kev: false, n: 400 }]);
+    } finally {
+        if (hadKey === undefined) delete process.env.KATZILLA_API_KEY; else process.env.KATZILLA_API_KEY = hadKey;
+        await db.query(`DELETE FROM kev_catalog WHERE cve_id = 'GHSA-parallel-1'`);
     }
-    const { rows: [{ n }] } = await db.query('SELECT COUNT(*)::int AS n FROM vulnerabilities WHERE org_id = $1', [orgId]);
-    assert.strictEqual(n, 800);
 });
 
 test('ingest: a row stored without a severity gets one from OSV, and a push without ratings keeps it', async (t) => {
