@@ -11,7 +11,7 @@ function shortPath(p) {
 /**
  * AI-BOM report — the AI/ML supply chain of a project as first-class
  * components: models, external API providers, frameworks, datasets, and
- * (the part no other SBOM tool surfaces) the MCP servers and system prompts
+ * (the part Syft and Trivy don't look for) the MCP servers and system prompts
  * an agent can reach, with their authority scope.
  *
  * Detection already happens in the normal scan (src/aibom.js,
