@@ -24,7 +24,7 @@ assets/
 # Internal agent instructions — not for end users
 CLAUDE.md
 
-# Stray analysis/review docs
+# Local files
 perf_check.js
 perf_check.json
 
