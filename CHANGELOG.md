@@ -199,17 +199,12 @@ Changes to the sbomix CLI, the GitHub Action and the self-hosted API.
 
 ### Security
 
-From the outside security review (#49):
-
 - Scans never follow symlinks. A repo could link a lock file, Dockerfile, MCP config, prompt file, model file or `go.sum` to a file outside itself and have it read, which on the hosted worker meant the worker's own files.
 - Lock file parsing runs in a worker thread under the scan job deadline and is killed when time runs out.
 - `git clone` fails at once on a private or missing repo instead of waiting on a credential prompt.
 - Stripe checkout upgrades the plan only once payment has settled, including delayed payments that succeed later.
 - Email verification and recovery links use `APP_URL`, so self-hosted instances link to themselves.
 - Dependency fixes in the API: proxy-addr (critical), body-parser and ip-address (high), qs (moderate). In the CLI: fast-xml-parser and smol-toml (moderate).
-
-From the 2026-12-14 audit (#52):
-
 - Revoking an org's first API key now stops it working. Before, a fallback to the legacy key column ignored revocation, and keys from email sign-up could not be revoked at all.
 - GitHub sign-in refuses a failed profile lookup, which could sign a user into another org, and links accounts only on a verified email.
 - GitHub sign-in binds the OAuth state to a cookie, which closes a login CSRF.
